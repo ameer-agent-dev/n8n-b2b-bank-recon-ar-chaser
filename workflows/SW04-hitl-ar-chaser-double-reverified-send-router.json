@@ -3,13 +3,60 @@
   "active": false,
   "nodes": [
     {
+      "id": "e70b3368-01cd-50f0-a271-2a1c1538f9c4",
+      "name": "Workflow Overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -704,
+        0
+      ],
+      "parameters": {
+        "content": "## S5-SW04: HITL AR Chaser, Double-Reverified Send and Approval Router\n\n### How it works\n\nBuilt for B2B bank-feed and Stripe payout reconciliation plus freshness-gated, domain-reply-aware overdue AR follow-ups. This workflow coordinates intake, validation, deterministic checks, and guarded downstream execution while keeping all mutations isolated from AI steps.\n\n1. Freshness-Gated AR Chaser and Double Re-Check: Auto-sends ONLY if bank_feed_fresh (<24h), stage in [pre_due_3d, due_today], and silent. Re-checks Gmail + QBO live before send; stale/overdue routes to Draft + Slack warning.\n2. Atomic Slack Approval to QBO Payment / Write-Off: Locks proposal atomically, applies QBO payment and updates Slack card.\n\n### Setup\n\n1. Apply sql/schema.sql in PostgreSQL to provision bank_transactions, reconciliation_proposals, ar_reminder_log, bank_sync_watermark, alert_cooldowns, workflow_heartbeats.\n2. Import SW01 through SW05 first, then bind real sub-workflow IDs and attach SW05 as the Error Workflow.\n3. Connect PostgreSQL, QuickBooks OAuth2, Stripe API, Google Drive OAuth2, Gmail OAuth2, Slack API, OpenAI API, and SMTP credentials, keeping this workflow inactive during testing.\n4. Pin a 4,975 dollar wire against a 5,000 dollar invoice for the 25 dollar fee write-off proposal, a STRIPE PAYOUT CSV row, and a stale bank watermark over 24 hours.\n\n### Customization\n\n- Adjust the 15 to 40 dollar wire-fee shortfall band, 24-hour bank freshness gate, or aging bucket schedule (-3d, 0d, +7d, +14d, +30d) inside the Code nodes.\n- Update Slack channels, approval recipients, and error alert webhooks in the configuration nodes before activation.",
+        "width": 592,
+        "height": 992
+      }
+    },
+    {
+      "id": "a745d804-692e-5b39-8e67-ed3671f47ee8",
+      "name": "Section 1",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "content": "## 1. Freshness-Gated AR Chaser and Double Re-Check\n\nAuto-sends ONLY if bank_feed_fresh (<24h), stage in [pre_due_3d, due_today], and silent. Re-checks Gmail + QBO live before send; stale/overdue routes to Draft + Slack warning.",
+        "width": 1760,
+        "height": 832,
+        "color": 7
+      }
+    },
+    {
+      "id": "d0bc4632-081e-5bd8-ba23-2f8ba0753421",
+      "name": "Section 2",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1808,
+        0
+      ],
+      "parameters": {
+        "content": "## 2. Atomic Slack Approval to QBO Payment / Write-Off\n\nLocks proposal atomically, applies QBO payment and updates Slack card.",
+        "width": 736,
+        "height": 832,
+        "color": 7
+      }
+    },
+    {
       "id": "adb002a5-7042-4d3c-8a95-d7ef0ebb5fde",
       "name": "Receive AR or Recon Decision",
       "type": "n8n-nodes-base.executeWorkflowTrigger",
       "typeVersion": 1.3,
       "position": [
-        240,
-        440
+        64,
+        192
       ],
       "parameters": {
         "inputSource": "workflowInputs",
@@ -81,12 +128,12 @@
     },
     {
       "id": "ca15b0c4-4ff9-4b39-823c-d65967da8043",
-      "name": "Route Recon / AR / Slack Decision",
+      "name": "Route Recon AR Slack Decision",
       "type": "n8n-nodes-base.switch",
       "typeVersion": 3.5,
       "position": [
-        560,
-        440
+        320,
+        192
       ],
       "parameters": {
         "mode": "rules",
@@ -174,12 +221,12 @@
     },
     {
       "id": "1b860c62-bd27-4e69-9a3b-b6a922b3cefe",
-      "name": "Post Recon Proposal to Slack",
+      "name": "POST Recon Proposal to Slack",
       "type": "n8n-nodes-base.slack",
       "typeVersion": 2.7,
       "position": [
-        940,
-        150
+        576,
+        192
       ],
       "parameters": {
         "resource": "message",
@@ -196,21 +243,16 @@
       },
       "retryOnFail": true,
       "maxTries": 3,
-      "waitBetweenTries": 5000,
-      "credentials": {
-        "slackApi": {
-          "name": "Slack API Credential"
-        }
-      }
+      "waitBetweenTries": 5000
     },
     {
       "id": "47822a1e-175d-4e5f-ad49-b52b67c11dc3",
-      "name": "Fresh (<24h), Early Stage & Silent?",
+      "name": "Fresh Under 24h Early Stage and Silent",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.4,
       "position": [
-        940,
-        565
+        576,
+        416
       ],
       "parameters": {
         "conditions": {
@@ -257,23 +299,18 @@
     },
     {
       "id": "98e35d54-2ac4-4679-8d25-bf386eadb6ae",
-      "name": "Lock Unique AR Stage (Postgres)",
+      "name": "Lock Unique AR Stage PostgreSQL",
       "type": "n8n-nodes-base.postgres",
       "typeVersion": 2.8,
       "position": [
-        1280,
-        465
+        832,
+        192
       ],
       "parameters": {
         "operation": "executeQuery",
         "query": "INSERT INTO ar_reminder_log (invoice_id, reminder_stage, client_domain, thread_status, status) VALUES ($1, $2, $3, $4, 'VERIFYING_SEND') ON CONFLICT (invoice_id, reminder_stage) DO NOTHING RETURNING id;",
         "options": {
           "queryReplacement": "={{ [$json.invoice_id, $json.reminder_stage, $json.client_domain, $json.thread_status] }}"
-        }
-      },
-      "credentials": {
-        "postgres": {
-          "name": "PostgreSQL Credential"
         }
       },
       "retryOnFail": true,
@@ -286,8 +323,8 @@
       "type": "n8n-nodes-base.gmail",
       "typeVersion": 2.2,
       "position": [
-        1580,
-        465
+        1088,
+        192
       ],
       "parameters": {
         "resource": "message",
@@ -301,12 +338,7 @@
       },
       "retryOnFail": true,
       "maxTries": 2,
-      "waitBetweenTries": 3000,
-      "credentials": {
-        "gmailOAuth2": {
-          "name": "Gmail OAuth2 Credential"
-        }
-      }
+      "waitBetweenTries": 3000
     },
     {
       "id": "ec99443b-23dc-4d8a-be42-391c7c368ea3",
@@ -314,8 +346,8 @@
       "type": "n8n-nodes-base.quickbooks",
       "typeVersion": 1,
       "position": [
-        1880,
-        465
+        1344,
+        192
       ],
       "parameters": {
         "resource": "invoice",
@@ -325,12 +357,7 @@
       },
       "retryOnFail": true,
       "maxTries": 2,
-      "waitBetweenTries": 3000,
-      "credentials": {
-        "quickBooksOAuth2Api": {
-          "name": "QuickBooks OAuth2 Credential"
-        }
-      }
+      "waitBetweenTries": 3000
     },
     {
       "id": "8ba57f6c-e4a4-4d52-ad0c-90c671b4bef7",
@@ -338,8 +365,8 @@
       "type": "n8n-nodes-base.gmail",
       "typeVersion": 2.2,
       "position": [
-        2200,
-        465
+        1600,
+        192
       ],
       "parameters": {
         "resource": "message",
@@ -352,21 +379,16 @@
       },
       "retryOnFail": true,
       "maxTries": 2,
-      "waitBetweenTries": 3000,
-      "credentials": {
-        "gmailOAuth2": {
-          "name": "Gmail OAuth2 Credential"
-        }
-      }
+      "waitBetweenTries": 3000
     },
     {
       "id": "501896b2-383a-4261-8514-1653cfeb8c2b",
-      "name": "Create AR Draft (Stale / Overdue)",
+      "name": "Create AR Draft Stale Overdue",
       "type": "n8n-nodes-base.gmail",
       "typeVersion": 2.2,
       "position": [
-        1280,
-        685
+        832,
+        416
       ],
       "parameters": {
         "resource": "draft",
@@ -381,21 +403,16 @@
       },
       "retryOnFail": true,
       "maxTries": 2,
-      "waitBetweenTries": 3000,
-      "credentials": {
-        "gmailOAuth2": {
-          "name": "Gmail OAuth2 Credential"
-        }
-      }
+      "waitBetweenTries": 3000
     },
     {
       "id": "ed30d8c5-30be-4f7c-bf0a-ed4ca4d66ea4",
-      "name": "Log AR Draft & Stage Lock",
+      "name": "Log AR Draft and Stage Lock",
       "type": "n8n-nodes-base.postgres",
       "typeVersion": 2.8,
       "position": [
-        1580,
-        685
+        1088,
+        416
       ],
       "parameters": {
         "operation": "executeQuery",
@@ -404,23 +421,18 @@
           "queryReplacement": "={{ [$('Receive AR or Recon Decision').item.json.invoice_id, $('Receive AR or Recon Decision').item.json.reminder_stage, $('Receive AR or Recon Decision').item.json.client_domain, $('Receive AR or Recon Decision').item.json.thread_status, String($json.id || 'DRAFT-SANDBOX')] }}"
         }
       },
-      "credentials": {
-        "postgres": {
-          "name": "PostgreSQL Credential"
-        }
-      },
       "retryOnFail": true,
       "maxTries": 3,
       "waitBetweenTries": 5000
     },
     {
       "id": "7805a02d-9e3a-4c60-89cd-63842a993a07",
-      "name": "Alert Finance: Draft Held (Stale/HITL)",
+      "name": "Alert Finance Draft Held Stale HITL",
       "type": "n8n-nodes-base.slack",
       "typeVersion": 2.7,
       "position": [
-        1880,
-        685
+        1344,
+        416
       ],
       "parameters": {
         "resource": "message",
@@ -437,12 +449,7 @@
       },
       "retryOnFail": true,
       "maxTries": 2,
-      "waitBetweenTries": 3000,
-      "credentials": {
-        "slackApi": {
-          "name": "Slack API Credential"
-        }
-      }
+      "waitBetweenTries": 3000
     },
     {
       "id": "5bf68806-8279-43d8-be1c-44b7fcf9996a",
@@ -450,8 +457,8 @@
       "type": "n8n-nodes-base.postgres",
       "typeVersion": 2.8,
       "position": [
-        940,
-        980
+        1872,
+        192
       ],
       "parameters": {
         "operation": "executeQuery",
@@ -460,23 +467,18 @@
           "queryReplacement": "={{ [$json.proposal_id, $json.approver || 'finance'] }}"
         }
       },
-      "credentials": {
-        "postgres": {
-          "name": "PostgreSQL Credential"
-        }
-      },
       "retryOnFail": true,
       "maxTries": 3,
       "waitBetweenTries": 5000
     },
     {
       "id": "bc074716-d49f-4059-bbbc-616fbadac01b",
-      "name": "Apply QBO Payment / Fee Write-Off",
+      "name": "Apply QBO Payment Fee Write-Off",
       "type": "n8n-nodes-base.quickbooks",
       "typeVersion": 1,
       "position": [
-        1280,
-        980
+        2128,
+        192
       ],
       "parameters": {
         "resource": "payment",
@@ -486,21 +488,16 @@
       },
       "retryOnFail": true,
       "maxTries": 2,
-      "waitBetweenTries": 3000,
-      "credentials": {
-        "quickBooksOAuth2Api": {
-          "name": "QuickBooks OAuth2 Credential"
-        }
-      }
+      "waitBetweenTries": 3000
     },
     {
       "id": "3043e640-404e-42f7-acfc-61b22f35c95a",
-      "name": "Update Slack Proposal (Applied)",
+      "name": "Update Slack Proposal Applied",
       "type": "n8n-nodes-base.slack",
       "typeVersion": 2.7,
       "position": [
-        1600,
-        980
+        2384,
+        192
       ],
       "parameters": {
         "resource": "message",
@@ -512,60 +509,18 @@
       },
       "retryOnFail": true,
       "maxTries": 2,
-      "waitBetweenTries": 3000,
-      "credentials": {
-        "slackApi": {
-          "name": "Slack API Credential"
-        }
-      }
+      "waitBetweenTries": 3000
     },
     {
-      "id": "4804dc63-02f3-4d50-9163-428be6e812e1",
-      "name": "Sticky Note e27b401b",
-      "type": "n8n-nodes-base.stickyNote",
+      "id": "180872ea-ed09-56ad-aaf1-1665da732b7d",
+      "name": "Ignore Unmatched Route",
+      "type": "n8n-nodes-base.noOp",
       "typeVersion": 1,
       "position": [
-        860,
-        30
+        576,
+        640
       ],
-      "parameters": {
-        "content": "## 1. Reconciliation HITL Proposal Card\n- Posts Tier 1/2/3 match & $15\u2013$40 Bank Fee Write-Off approval card",
-        "color": 5,
-        "width": 520,
-        "height": 285
-      }
-    },
-    {
-      "id": "9a696dfd-f0ba-4694-8c21-4a4f929b64d0",
-      "name": "Sticky Note 30bd5b48",
-      "type": "n8n-nodes-base.stickyNote",
-      "typeVersion": 1,
-      "position": [
-        860,
-        345
-      ],
-      "parameters": {
-        "content": "## 2. Freshness-Gated AR Chaser & Double Re-Check\n- Auto-sends ONLY if bank_feed_fresh (<24h), stage in [pre_due_3d, due_today], & silent\n- Re-checks Gmail + QBO live before send; stale/overdue routes to Draft + Slack warning",
-        "color": 4,
-        "width": 1560,
-        "height": 490
-      }
-    },
-    {
-      "id": "314e7b63-eeb8-40df-bb49-86b5fe444b47",
-      "name": "Sticky Note 3848a116",
-      "type": "n8n-nodes-base.stickyNote",
-      "typeVersion": 1,
-      "position": [
-        860,
-        865
-      ],
-      "parameters": {
-        "content": "## 3. Atomic Slack Approval -> QBO Payment / Write-Off\n- Locks proposal atomically, applies QBO payment & updates Slack card",
-        "color": 3,
-        "width": 1000,
-        "height": 260
-      }
+      "parameters": {}
     }
   ],
   "connections": {
@@ -573,25 +528,25 @@
       "main": [
         [
           {
-            "node": "Route Recon / AR / Slack Decision",
+            "node": "Route Recon AR Slack Decision",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Route Recon / AR / Slack Decision": {
+    "Route Recon AR Slack Decision": {
       "main": [
         [
           {
-            "node": "Post Recon Proposal to Slack",
+            "node": "POST Recon Proposal to Slack",
             "type": "main",
             "index": 0
           }
         ],
         [
           {
-            "node": "Fresh (<24h), Early Stage & Silent?",
+            "node": "Fresh Under 24h Early Stage and Silent",
             "type": "main",
             "index": 0
           }
@@ -602,28 +557,35 @@
             "type": "main",
             "index": 0
           }
+        ],
+        [
+          {
+            "node": "Ignore Unmatched Route",
+            "type": "main",
+            "index": 0
+          }
         ]
       ]
     },
-    "Fresh (<24h), Early Stage & Silent?": {
+    "Fresh Under 24h Early Stage and Silent": {
       "main": [
         [
           {
-            "node": "Lock Unique AR Stage (Postgres)",
+            "node": "Lock Unique AR Stage PostgreSQL",
             "type": "main",
             "index": 0
           }
         ],
         [
           {
-            "node": "Create AR Draft (Stale / Overdue)",
+            "node": "Create AR Draft Stale Overdue",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Lock Unique AR Stage (Postgres)": {
+    "Lock Unique AR Stage PostgreSQL": {
       "main": [
         [
           {
@@ -656,22 +618,22 @@
         ]
       ]
     },
-    "Create AR Draft (Stale / Overdue)": {
+    "Create AR Draft Stale Overdue": {
       "main": [
         [
           {
-            "node": "Log AR Draft & Stage Lock",
+            "node": "Log AR Draft and Stage Lock",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Log AR Draft & Stage Lock": {
+    "Log AR Draft and Stage Lock": {
       "main": [
         [
           {
-            "node": "Alert Finance: Draft Held (Stale/HITL)",
+            "node": "Alert Finance Draft Held Stale HITL",
             "type": "main",
             "index": 0
           }
@@ -682,18 +644,18 @@
       "main": [
         [
           {
-            "node": "Apply QBO Payment / Fee Write-Off",
+            "node": "Apply QBO Payment Fee Write-Off",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Apply QBO Payment / Fee Write-Off": {
+    "Apply QBO Payment Fee Write-Off": {
       "main": [
         [
           {
-            "node": "Update Slack Proposal (Applied)",
+            "node": "Update Slack Proposal Applied",
             "type": "main",
             "index": 0
           }
@@ -706,5 +668,7 @@
     "availableInMCP": true,
     "errorWorkflow": "REPLACE_WITH_S5_SW05_WORKFLOW_ID"
   },
-  "pinData": {}
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
 }

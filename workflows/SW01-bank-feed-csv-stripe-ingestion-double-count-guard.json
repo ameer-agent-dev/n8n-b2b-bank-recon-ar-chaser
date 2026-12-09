@@ -3,13 +3,60 @@
   "active": false,
   "nodes": [
     {
+      "id": "9d84c40e-b99b-5f30-82c2-028d90853596",
+      "name": "Workflow Overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -704,
+        0
+      ],
+      "parameters": {
+        "content": "## S5-SW01: Bank Feed CSV and Stripe Ingestion + Double-Count Guard\n\n### How it works\n\nBuilt for B2B bank-feed and Stripe payout reconciliation plus freshness-gated, domain-reply-aware overdue AR follow-ups. This workflow coordinates intake, validation, deterministic checks, and guarded downstream execution while keeping all mutations isolated from AI steps.\n\n1. Multi-Source Feed Router and Bad-CSV Halt Gate: Supports QBO/Xero feed, Drive CSV (Stop and Error on bad schema), and Stripe po_... Never writes malformed bank CSV rows into Postgres.\n2. PII Masking, Stripe Double-Count Guard and Watermark: Tags STRIPE bank rows as is_stripe_clearing=true (excluded). Masks IBANs (****1234), computes occurrence-sequenced SHA-256 and updates watermark.\n\n### Setup\n\n1. Apply sql/schema.sql in PostgreSQL to provision bank_transactions, reconciliation_proposals, ar_reminder_log, bank_sync_watermark, alert_cooldowns, workflow_heartbeats.\n2. Import SW01 through SW05 first, then bind real sub-workflow IDs and attach SW05 as the Error Workflow.\n3. Connect PostgreSQL, QuickBooks OAuth2, Stripe API, Google Drive OAuth2, Gmail OAuth2, Slack API, OpenAI API, and SMTP credentials, keeping this workflow inactive during testing.\n4. Pin a 4,975 dollar wire against a 5,000 dollar invoice for the 25 dollar fee write-off proposal, a STRIPE PAYOUT CSV row, and a stale bank watermark over 24 hours.\n\n### Customization\n\n- Adjust the 15 to 40 dollar wire-fee shortfall band, 24-hour bank freshness gate, or aging bucket schedule (-3d, 0d, +7d, +14d, +30d) inside the Code nodes.\n- Update Slack channels, approval recipients, and error alert webhooks in the configuration nodes before activation.",
+        "width": 592,
+        "height": 992
+      }
+    },
+    {
+      "id": "d6e09eee-8c4a-57b0-be0c-40c5fffac7b2",
+      "name": "Section 1",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "content": "## 1. Multi-Source Feed Router and Bad-CSV Halt Gate\n\nSupports QBO/Xero feed, Drive CSV (Stop and Error on bad schema), and Stripe po_... Never writes malformed bank CSV rows into Postgres.",
+        "width": 1504,
+        "height": 608,
+        "color": 7
+      }
+    },
+    {
+      "id": "2006a957-1b33-539d-98f5-be4050de4484",
+      "name": "Section 2",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1552,
+        0
+      ],
+      "parameters": {
+        "content": "## 2. PII Masking, Stripe Double-Count Guard and Watermark\n\nTags STRIPE bank rows as is_stripe_clearing=true (excluded). Masks IBANs (****1234), computes occurrence-sequenced SHA-256 and updates watermark.",
+        "width": 480,
+        "height": 608,
+        "color": 7
+      }
+    },
+    {
       "id": "a15a5ebc-8126-4ba1-834d-5cbff4c070f0",
-      "name": "Receive Bank / Stripe Feed",
+      "name": "Receive Bank Stripe Feed",
       "type": "n8n-nodes-base.executeWorkflowTrigger",
       "typeVersion": 1.3,
       "position": [
-        240,
-        420
+        64,
+        192
       ],
       "parameters": {
         "inputSource": "workflowInputs",
@@ -37,12 +84,12 @@
     },
     {
       "id": "17c40742-1a27-4afb-98c3-db97fd911fa0",
-      "name": "Route Bank Feed / CSV / Stripe",
+      "name": "Route Bank Feed CSV Stripe",
       "type": "n8n-nodes-base.switch",
       "typeVersion": 3.5,
       "position": [
-        560,
-        420
+        320,
+        192
       ],
       "parameters": {
         "mode": "rules",
@@ -130,17 +177,17 @@
     },
     {
       "id": "e9ab5c8f-23b6-4737-94c8-a13196d6a3bf",
-      "name": "Sanitize, Mask & Stripe Guard",
+      "name": "Sanitize Mask and Stripe Guard",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        1880,
-        420
+        1616,
+        192
       ],
       "parameters": {
         "mode": "runOnceForAllItems",
         "language": "javaScript",
-        "jsCode": "const crypto = require('crypto');\nconst req = $('Receive Bank / Stripe Feed').first()?.json || {};\nconst source = String(req.feed_source || 'drive_csv');\nconst rawInput = $input.all().map((i) => i.json || {});\nconst rows = Array.isArray(req.rows) && req.rows.length ? req.rows : (Array.isArray(rawInput[0]?.data) ? rawInput[0].data : rawInput);\nconst escFormula = (v) => (/^[=+\\-@]/.test(String(v || '')) ? \"'\" + String(v) : String(v || ''));\nconst maskAccount = (s) => String(s || '').replace(/([A-Z]{2}\\d{2}[A-Z0-9]{6,}|\\b\\d{6,19}\\b)/gi, (m) => '****' + m.slice(-4));\nconst seqMap = {};\nconst out = [];\n\nfor (const r of rows) {\n  const postedDate = String(r.posted_date || r.Date || new Date().toISOString().slice(0, 10)).slice(0, 10);\n  const payerRaw = String(r.payer || r.Description || r.description || 'UNKNOWN').trim();\n  const memoRaw = String(r.memo || r.reference || r.Reference || payerRaw).trim();\n  const payerClean = escFormula(maskAccount(payerRaw));\n  const memoClean = escFormula(maskAccount(memoRaw));\n  const amountCents = r.amount_cents !== undefined\n    ? Math.round(Number(r.amount_cents))\n    : Math.round(Number(String(r.amount ?? r.Amount ?? 0).replace(/[$,\\s]/g, '')) * 100);\n  const feeCents = r.fee !== undefined ? Math.round(Number(r.fee)) : 0;\n  const isStripeClearing = source !== 'stripe_payout' && /\\bstripe\\b/i.test(payerRaw + ' ' + memoRaw);\n  const baseKey = source + '|' + postedDate + '|' + amountCents + '|' + payerClean.toUpperCase();\n  seqMap[baseKey] = (seqMap[baseKey] || 0) + 1;\n  const occSeq = seqMap[baseKey];\n  const txHash = crypto.createHash('sha256').update(baseKey + '|seq:' + occSeq).digest('hex');\n  out.push({\n    json: {\n      tx_hash: txHash,\n      source,\n      posted_date: postedDate,\n      amount_cents: amountCents,\n      stripe_fee_cents: source === 'stripe_payout' ? feeCents : 0,\n      payer_clean: payerClean,\n      reference_memo: memoClean,\n      account_masked: maskAccount(r.account_number || r.iban || ''),\n      is_stripe_clearing: isStripeClearing,\n      status: isStripeClearing ? 'EXCLUDED_CLEARING' : 'UNMATCHED',\n      occurrence_seq: occSeq,\n    },\n  });\n}\nreturn out;"
+        "jsCode": "function sha256Hex(ascii) {\n  function rightRotate(v, a) { return (v >>> a) | (v << (32 - a)); }\n  const maxWord = Math.pow(2, 32);\n  let result = '';\n  const words = [];\n  const bitLen = ascii.length * 8;\n  const hash = [];\n  const k = [];\n  let primeCounter = 0;\n  const isComposite = {};\n  for (let candidate = 2; primeCounter < 64; candidate++) {\n    if (!isComposite[candidate]) {\n      for (let i = 0; i < 313; i += candidate) isComposite[i] = candidate;\n      hash[primeCounter] = (Math.pow(candidate, 0.5) * maxWord) | 0;\n      k[primeCounter++] = (Math.pow(candidate, 1 / 3) * maxWord) | 0;\n    }\n  }\n  ascii += '\\x80';\n  while (ascii.length % 64 - 56) ascii += '\\x00';\n  for (let i = 0; i < ascii.length; i++) {\n    const j = ascii.charCodeAt(i);\n    words[i >> 2] |= j << ((3 - i) % 4) * 8;\n  }\n  words[words.length] = (bitLen / maxWord) | 0;\n  words[words.length] = bitLen;\n  for (let j = 0; j < words.length;) {\n    const w = words.slice(j, j += 16);\n    const oldHash = hash.slice(0);\n    for (let i = 0; i < 64; i++) {\n      const w15 = w[i - 15], w2 = w[i - 2];\n      const a = hash[0], e = hash[4];\n      const temp1 = hash[7] + (rightRotate(e, 6) ^ rightRotate(e, 11) ^ rightRotate(e, 25)) + ((e & hash[5]) ^ ((~e) & hash[6])) + k[i] + (w[i] = (i < 16) ? w[i] : (w[i - 16] + (rightRotate(w15, 7) ^ rightRotate(w15, 18) ^ (w15 >>> 3)) + w[i - 7] + (rightRotate(w2, 17) ^ rightRotate(w2, 19) ^ (w2 >>> 10))) | 0);\n      const temp2 = (rightRotate(a, 2) ^ rightRotate(a, 13) ^ rightRotate(a, 22)) + ((a & hash[1]) ^ (a & hash[2]) ^ (hash[1] & hash[2]));\n      hash.unshift((temp1 + temp2) | 0);\n      hash[4] = (hash[4] + temp1) | 0;\n      hash.pop();\n    }\n    for (let i = 0; i < 8; i++) hash[i] = (hash[i] + oldHash[i]) | 0;\n  }\n  for (let i = 0; i < 8; i++) {\n    for (let j = 3; j + 1; j--) {\n      const b = (hash[i] >> (j * 8)) & 255;\n      result += ((b < 16) ? '0' : '') + b.toString(16);\n    }\n  }\n  return result;\n}\nconst req = $('Receive Bank Stripe Feed').first()?.json || {};\nconst source = String(req.feed_source || 'drive_csv');\nconst rawInput = $input.all().map((i) => i.json || {});\nconst rows = Array.isArray(req.rows) && req.rows.length ? req.rows : (Array.isArray(rawInput[0]?.data) ? rawInput[0].data : rawInput);\nconst escFormula = (v) => (/^[=+\\-@]/.test(String(v || '')) ? \"'\" + String(v) : String(v || ''));\nconst maskAccount = (s) => String(s || '').replace(/([A-Z]{2}\\d{2}[A-Z0-9]{6,}|\\b\\d{6,19}\\b)/gi, (m) => '****' + m.slice(-4));\nconst seqMap = {};\nconst out = [];\n\nfor (const r of rows) {\n  const postedDate = String(r.posted_date || r.Date || new Date().toISOString().slice(0, 10)).slice(0, 10);\n  const payerRaw = String(r.payer || r.Description || r.description || 'UNKNOWN').trim();\n  const memoRaw = String(r.memo || r.reference || r.Reference || payerRaw).trim();\n  const payerClean = escFormula(maskAccount(payerRaw));\n  const memoClean = escFormula(maskAccount(memoRaw));\n  const amountCents = r.amount_cents !== undefined\n    ? Math.round(Number(r.amount_cents))\n    : Math.round(Number(String(r.amount ?? r.Amount ?? 0).replace(/[$,\\s]/g, '')) * 100);\n  const feeCents = r.fee !== undefined ? Math.round(Number(r.fee)) : 0;\n  const isStripeClearing = source !== 'stripe_payout' && /\\bstripe\\b/i.test(payerRaw + ' ' + memoRaw);\n  const baseKey = source + '|' + postedDate + '|' + amountCents + '|' + payerClean.toUpperCase();\n  seqMap[baseKey] = (seqMap[baseKey] || 0) + 1;\n  const occSeq = seqMap[baseKey];\n  const txHash = sha256Hex(baseKey + '|seq:' + occSeq);\n  out.push({\n    json: {\n      tx_hash: txHash,\n      source,\n      posted_date: postedDate,\n      amount_cents: amountCents,\n      stripe_fee_cents: source === 'stripe_payout' ? feeCents : 0,\n      payer_clean: payerClean,\n      reference_memo: memoClean,\n      account_masked: maskAccount(r.account_number || r.iban || ''),\n      is_stripe_clearing: isStripeClearing,\n      status: isStripeClearing ? 'EXCLUDED_CLEARING' : 'UNMATCHED',\n      occurrence_seq: occSeq,\n    },\n  });\n}\nreturn out;"
       },
       "notes": "Why Code: Formula-injection escape (^[=+\\-@]), bank/IBAN masking (****1234), integer-cents conversion, STRIPE bank-row clearing exclusion (stops double-counting), and occurrence-sequenced SHA-256 tx_hash."
     },
@@ -150,8 +197,8 @@
       "type": "n8n-nodes-base.googleDrive",
       "typeVersion": 3,
       "position": [
-        900,
-        420
+        576,
+        192
       ],
       "parameters": {
         "resource": "file",
@@ -165,12 +212,7 @@
       },
       "retryOnFail": true,
       "maxTries": 3,
-      "waitBetweenTries": 5000,
-      "credentials": {
-        "googleDriveOAuth2Api": {
-          "name": "Google Drive OAuth2 Credential"
-        }
-      }
+      "waitBetweenTries": 5000
     },
     {
       "id": "0eeb7d6a-e901-4770-b1d9-5850adcc72c2",
@@ -178,8 +220,8 @@
       "type": "n8n-nodes-base.extractFromFile",
       "typeVersion": 1.2,
       "position": [
-        1200,
-        420
+        832,
+        192
       ],
       "parameters": {
         "operation": "csv",
@@ -190,12 +232,12 @@
     },
     {
       "id": "988e2e47-c86d-464f-be4d-7685a0804e7a",
-      "name": "Required CSV Columns Present?",
+      "name": "Required CSV Columns Present",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.4,
       "position": [
-        1500,
-        420
+        1088,
+        192
       ],
       "parameters": {
         "conditions": {
@@ -227,8 +269,8 @@
       "type": "n8n-nodes-base.stopAndError",
       "typeVersion": 1,
       "position": [
-        1500,
-        680
+        1344,
+        192
       ],
       "parameters": {
         "errorType": "errorMessage",
@@ -237,12 +279,12 @@
     },
     {
       "id": "776b5a55-24bb-4675-b481-93c86bd823d9",
-      "name": "Fetch Stripe Balance Tx (po_...)",
+      "name": "Fetch Stripe Balance Tx PO",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5,
       "position": [
-        900,
-        720
+        576,
+        416
       ],
       "parameters": {
         "method": "GET",
@@ -258,12 +300,12 @@
     },
     {
       "id": "2d58596d-abdb-44dc-a1cf-3095f509838c",
-      "name": "Upsert Bank Tx & Sync Watermark",
+      "name": "Upsert Bank Tx and Sync Watermark",
       "type": "n8n-nodes-base.postgres",
       "typeVersion": 2.8,
       "position": [
-        2200,
-        420
+        1872,
+        192
       ],
       "parameters": {
         "operation": "executeQuery",
@@ -272,65 +314,28 @@
           "queryReplacement": "={{ [$json.tx_hash, $json.source, $json.posted_date, $json.amount_cents, $json.payer_clean, $json.reference_memo, $json.account_masked, $json.is_stripe_clearing, $json.status] }}"
         }
       },
-      "credentials": {
-        "postgres": {
-          "name": "PostgreSQL Credential"
-        }
-      },
       "retryOnFail": true,
       "maxTries": 3,
       "waitBetweenTries": 5000
-    },
-    {
-      "id": "91bc0aca-086f-4e21-8859-8e3161f5a1b8",
-      "name": "Sticky Note ee591580",
-      "type": "n8n-nodes-base.stickyNote",
-      "typeVersion": 1,
-      "position": [
-        180,
-        240
-      ],
-      "parameters": {
-        "content": "## 1. Multi-Source Feed Router & Bad-CSV Halt Gate\n- Supports QBO/Xero feed, Drive CSV (Stop and Error on bad schema), and Stripe po_...\n- Never writes malformed bank CSV rows into Postgres",
-        "color": 5,
-        "width": 1520,
-        "height": 600
-      }
-    },
-    {
-      "id": "bc7c3d2e-11ca-4a87-92bc-c62ca57e2d2b",
-      "name": "Sticky Note bbc7e71d",
-      "type": "n8n-nodes-base.stickyNote",
-      "typeVersion": 1,
-      "position": [
-        1780,
-        240
-      ],
-      "parameters": {
-        "content": "## 2. PII Masking, Stripe Double-Count Guard & Watermark\n- Tags STRIPE bank rows as is_stripe_clearing=true (excluded)\n- Masks IBANs (****1234), computes occurrence-sequenced SHA-256 & updates watermark",
-        "color": 4,
-        "width": 640,
-        "height": 360
-      }
     }
   ],
   "connections": {
-    "Receive Bank / Stripe Feed": {
+    "Receive Bank Stripe Feed": {
       "main": [
         [
           {
-            "node": "Route Bank Feed / CSV / Stripe",
+            "node": "Route Bank Feed CSV Stripe",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Route Bank Feed / CSV / Stripe": {
+    "Route Bank Feed CSV Stripe": {
       "main": [
         [
           {
-            "node": "Sanitize, Mask & Stripe Guard",
+            "node": "Sanitize Mask and Stripe Guard",
             "type": "main",
             "index": 0
           }
@@ -344,25 +349,25 @@
         ],
         [
           {
-            "node": "Fetch Stripe Balance Tx (po_...)",
+            "node": "Fetch Stripe Balance Tx PO",
             "type": "main",
             "index": 0
           }
         ],
         [
           {
-            "node": "Sanitize, Mask & Stripe Guard",
+            "node": "Sanitize Mask and Stripe Guard",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Sanitize, Mask & Stripe Guard": {
+    "Sanitize Mask and Stripe Guard": {
       "main": [
         [
           {
-            "node": "Upsert Bank Tx & Sync Watermark",
+            "node": "Upsert Bank Tx and Sync Watermark",
             "type": "main",
             "index": 0
           }
@@ -384,18 +389,18 @@
       "main": [
         [
           {
-            "node": "Required CSV Columns Present?",
+            "node": "Required CSV Columns Present",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Required CSV Columns Present?": {
+    "Required CSV Columns Present": {
       "main": [
         [
           {
-            "node": "Sanitize, Mask & Stripe Guard",
+            "node": "Sanitize Mask and Stripe Guard",
             "type": "main",
             "index": 0
           }
@@ -409,11 +414,11 @@
         ]
       ]
     },
-    "Fetch Stripe Balance Tx (po_...)": {
+    "Fetch Stripe Balance Tx PO": {
       "main": [
         [
           {
-            "node": "Sanitize, Mask & Stripe Guard",
+            "node": "Sanitize Mask and Stripe Guard",
             "type": "main",
             "index": 0
           }
@@ -426,5 +431,7 @@
     "availableInMCP": true,
     "errorWorkflow": "REPLACE_WITH_S5_SW05_WORKFLOW_ID"
   },
-  "pinData": {}
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
 }

@@ -3,13 +3,60 @@
   "active": false,
   "nodes": [
     {
+      "id": "13ae688d-a63a-547c-9f6e-2b4814ec6318",
+      "name": "Workflow Overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -704,
+        0
+      ],
+      "parameters": {
+        "content": "## S5-SW03: Freshness-Gated Aging Scan and Domain-Wide AI Classifier\n\n### How it works\n\nBuilt for B2B bank-feed and Stripe payout reconciliation plus freshness-gated, domain-reply-aware overdue AR follow-ups. This workflow coordinates intake, validation, deterministic checks, and guarded downstream execution while keeping all mutations isolated from AI steps.\n\n1. Freshness Gate (<24h) and Aging Buckets: Checks bank_sync_watermark < 24h and ar_reminder_log dedupe. Computes -3d, 0d, +7d, +14d, +30d buckets.\n2. Batched Domain-Wide Gmail Scan and AI Classifier (AI Boundary): Processes batches of 10; searches entire client domain newer_than:14d. Scrubs signatures/IBANs; any error falls back safely to Draft-only.\n\n### Setup\n\n1. Apply sql/schema.sql in PostgreSQL to provision bank_transactions, reconciliation_proposals, ar_reminder_log, bank_sync_watermark, alert_cooldowns, workflow_heartbeats.\n2. Import SW01 through SW05 first, then bind real sub-workflow IDs and attach SW05 as the Error Workflow.\n3. Connect PostgreSQL, QuickBooks OAuth2, Stripe API, Google Drive OAuth2, Gmail OAuth2, Slack API, OpenAI API, and SMTP credentials, keeping this workflow inactive during testing.\n4. Pin a 4,975 dollar wire against a 5,000 dollar invoice for the 25 dollar fee write-off proposal, a STRIPE PAYOUT CSV row, and a stale bank watermark over 24 hours.\n\n### Customization\n\n- Adjust the 15 to 40 dollar wire-fee shortfall band, 24-hour bank freshness gate, or aging bucket schedule (-3d, 0d, +7d, +14d, +30d) inside the Code nodes.\n- Update Slack channels, approval recipients, and error alert webhooks in the configuration nodes before activation.",
+        "width": 592,
+        "height": 992
+      }
+    },
+    {
+      "id": "da95f894-e713-5a22-9a10-0d7d34b2f7c9",
+      "name": "Section 1",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "content": "## 1. Freshness Gate (<24h) and Aging Buckets\n\nChecks bank_sync_watermark < 24h and ar_reminder_log dedupe. Computes -3d, 0d, +7d, +14d, +30d buckets.",
+        "width": 992,
+        "height": 1664,
+        "color": 7
+      }
+    },
+    {
+      "id": "4bb57e01-54e1-53a4-8327-ae1182482b9f",
+      "name": "Section 2",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1040,
+        0
+      ],
+      "parameters": {
+        "content": "## 2. Batched Domain-Wide Gmail Scan and AI Classifier (AI Boundary)\n\nProcesses batches of 10; searches entire client domain newer_than:14d. Scrubs signatures/IBANs; any error falls back safely to Draft-only.",
+        "width": 480,
+        "height": 1664,
+        "color": 7
+      }
+    },
+    {
       "id": "2358f2c3-ba52-47f3-980f-504658bff0f8",
       "name": "Receive AR Aging Sweep",
       "type": "n8n-nodes-base.executeWorkflowTrigger",
       "typeVersion": 1.3,
       "position": [
-        240,
-        340
+        64,
+        192
       ],
       "parameters": {
         "inputSource": "workflowInputs",
@@ -33,20 +80,18 @@
     },
     {
       "id": "80a6e31f-ac65-4fa6-95a8-19e417f44639",
-      "name": "Check <24h Watermark & AR Log",
+      "name": "Check Under 24h Watermark and AR Log",
       "type": "n8n-nodes-base.postgres",
       "typeVersion": 2.8,
       "position": [
-        540,
-        340
+        320,
+        192
       ],
       "parameters": {
         "operation": "executeQuery",
-        "query": "SELECT\n  (SELECT MAX(last_sync_at) FROM bank_sync_watermark WHERE id = 'primary_bank_feed') AS last_sync_at,\n  COALESCE((SELECT MAX(last_sync_at) >= NOW() - INTERVAL '24 hours' FROM bank_sync_watermark WHERE id = 'primary_bank_feed'), FALSE) AS bank_feed_fresh,\n  COALESCE((SELECT jsonb_agg(invoice_id || '|' || reminder_stage) FROM ar_reminder_log), '[]'::jsonb) AS sent_keys;"
-      },
-      "credentials": {
-        "postgres": {
-          "name": "PostgreSQL Credential"
+        "query": "SELECT\n  (SELECT MAX(last_sync_at) FROM bank_sync_watermark WHERE id = 'primary_bank_feed') AS last_sync_at,\n  COALESCE((SELECT MAX(last_sync_at) >= NOW() - INTERVAL '24 hours' FROM bank_sync_watermark WHERE id = 'primary_bank_feed'), FALSE) AS bank_feed_fresh,\n  COALESCE((SELECT jsonb_agg(invoice_id || '|' || reminder_stage) FROM ar_reminder_log), '[]'::jsonb) AS sent_keys;",
+        "options": {
+          "queryReplacement": ""
         }
       },
       "retryOnFail": true,
@@ -59,8 +104,8 @@
       "type": "n8n-nodes-base.quickbooks",
       "typeVersion": 1,
       "position": [
-        840,
-        340
+        576,
+        192
       ],
       "parameters": {
         "resource": "invoice",
@@ -69,37 +114,32 @@
       },
       "retryOnFail": true,
       "maxTries": 3,
-      "waitBetweenTries": 5000,
-      "credentials": {
-        "quickBooksOAuth2Api": {
-          "name": "QuickBooks OAuth2 Credential"
-        }
-      }
+      "waitBetweenTries": 5000
     },
     {
       "id": "1db129de-3a41-476b-81fd-040a9c8b101f",
-      "name": "Freshness & Aging Bucket Engine",
+      "name": "Freshness and Aging Bucket Engine",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        1160,
-        340
+        832,
+        192
       ],
       "parameters": {
         "mode": "runOnceForAllItems",
         "language": "javaScript",
-        "jsCode": "const req = $('Receive AR Aging Sweep').first()?.json || {};\nconst wm = $('Check <24h Watermark & AR Log').first()?.json || {};\nconst qboInvs = $('Fetch Open AR Invoices').all().map((i) => i.json || {}).filter((x) => x.invoice_id || x.Id);\nconst invoices = qboInvs.length ? qboInvs : (Array.isArray(req.open_invoices) ? req.open_invoices : []);\nconst nowMs = req.sweep_date_iso ? Date.parse(req.sweep_date_iso) : Date.now();\nconst lastSyncIso = req.bank_last_sync_iso || wm.last_sync_at;\nconst bankFeedFresh = lastSyncIso ? ((nowMs - Date.parse(lastSyncIso)) < 24 * 3600000) : Boolean(wm.bank_feed_fresh);\nconst sentSet = new Set(Array.isArray(wm.sent_keys) ? wm.sent_keys : []);\n\nconst candidates = [];\nfor (const inv of invoices) {\n  const invoiceId = String(inv.invoice_id || inv.Id);\n  const dueMs = Date.parse(inv.due_date || inv.DueDate || new Date(nowMs).toISOString().slice(0, 10));\n  const daysDelta = Math.round((nowMs - dueMs) / 86400000);\n  let stage = null;\n  if (daysDelta === -3) stage = 'pre_due_3d';\n  else if (daysDelta === 0) stage = 'due_today';\n  else if (daysDelta >= 30) stage = 'overdue_30d';\n  else if (daysDelta >= 14) stage = 'overdue_14d';\n  else if (daysDelta >= 7) stage = 'overdue_7d';\n  if (!stage || sentSet.has(invoiceId + '|' + stage)) continue;\n  const email = String(inv.client_email || inv.BillEmail?.Address || 'ap@client-sandbox.local');\n  const domain = email.includes('@') ? email.split('@')[1].toLowerCase() : 'client-sandbox.local';\n  candidates.push({\n    json: {\n      invoice_id: invoiceId,\n      doc_number: String(inv.doc_number || inv.DocNumber || invoiceId),\n      client_name: String(inv.client_name || inv.CustomerRef?.name || 'Client'),\n      client_email: email,\n      client_domain: domain,\n      gmail_domain_query: '(from:@' + domain + ' OR to:@' + domain + ') newer_than:14d',\n      balance_cents: inv.balance_cents !== undefined ? Math.round(Number(inv.balance_cents)) : Math.round(Number(inv.Balance || 0) * 100),\n      days_delta: daysDelta,\n      reminder_stage: stage,\n      bank_feed_fresh: bankFeedFresh,\n    },\n  });\n}\nreturn candidates;"
+        "jsCode": "const req = $('Receive AR Aging Sweep').first()?.json || {};\nconst wm = $('Check Under 24h Watermark and AR Log').first()?.json || {};\nconst qboInvs = $('Fetch Open AR Invoices').all().map((i) => i.json || {}).filter((x) => x.invoice_id || x.Id);\nconst invoices = qboInvs.length ? qboInvs : (Array.isArray(req.open_invoices) ? req.open_invoices : []);\nconst nowMs = req.sweep_date_iso ? Date.parse(req.sweep_date_iso) : Date.now();\nconst lastSyncIso = req.bank_last_sync_iso || wm.last_sync_at;\nconst bankFeedFresh = lastSyncIso ? ((nowMs - Date.parse(lastSyncIso)) < 24 * 3600000) : Boolean(wm.bank_feed_fresh);\nconst sentSet = new Set(Array.isArray(wm.sent_keys) ? wm.sent_keys : []);\n\nconst candidates = [];\nfor (const inv of invoices) {\n  const invoiceId = String(inv.invoice_id || inv.Id);\n  const dueMs = Date.parse(inv.due_date || inv.DueDate || new Date(nowMs).toISOString().slice(0, 10));\n  const daysDelta = Math.round((nowMs - dueMs) / 86400000);\n  let stage = null;\n  if (daysDelta === -3) stage = 'pre_due_3d';\n  else if (daysDelta === 0) stage = 'due_today';\n  else if (daysDelta >= 30) stage = 'overdue_30d';\n  else if (daysDelta >= 14) stage = 'overdue_14d';\n  else if (daysDelta >= 7) stage = 'overdue_7d';\n  if (!stage || sentSet.has(invoiceId + '|' + stage)) continue;\n  const email = String(inv.client_email || inv.BillEmail?.Address || 'ap@client-sandbox.local');\n  const domain = email.includes('@') ? email.split('@')[1].toLowerCase() : 'client-sandbox.local';\n  candidates.push({\n    json: {\n      invoice_id: invoiceId,\n      doc_number: String(inv.doc_number || inv.DocNumber || invoiceId),\n      client_name: String(inv.client_name || inv.CustomerRef?.name || 'Client'),\n      client_email: email,\n      client_domain: domain,\n      gmail_domain_query: '(from:@' + domain + ' OR to:@' + domain + ') newer_than:14d',\n      balance_cents: inv.balance_cents !== undefined ? Math.round(Number(inv.balance_cents)) : Math.round(Number(inv.Balance || 0) * 100),\n      days_delta: daysDelta,\n      reminder_stage: stage,\n      bank_feed_fresh: bankFeedFresh,\n    },\n  });\n}\nreturn candidates;"
       },
       "notes": "Why Code: Computes <24h bank-feed freshness gate, exact aging buckets (-3d, 0d, +7d, +14d, +30d), skips already-sent (invoice_id, reminder_stage), and builds domain-wide 14-day Gmail queries."
     },
     {
       "id": "2e7d1106-5782-4daf-aa67-da206f652549",
-      "name": "Finalize Sweep Summary (Limit 1)",
+      "name": "Finalize Sweep Summary Limit 1",
       "type": "n8n-nodes-base.limit",
       "typeVersion": 1,
       "position": [
-        1860,
-        620
+        1184,
+        1472
       ],
       "parameters": {
         "maxItems": 1
@@ -107,12 +147,12 @@
     },
     {
       "id": "ff5b416f-40bd-495e-8093-177be39822e5",
-      "name": "Search Client Domain (14d)",
+      "name": "Search Client Domain 14d",
       "type": "n8n-nodes-base.gmail",
       "typeVersion": 2.2,
       "position": [
-        1860,
-        220
+        1184,
+        192
       ],
       "parameters": {
         "resource": "message",
@@ -127,26 +167,21 @@
       "retryOnFail": true,
       "maxTries": 2,
       "waitBetweenTries": 3000,
-      "onError": "continueErrorOutput",
-      "credentials": {
-        "gmailOAuth2": {
-          "name": "Gmail OAuth2 Credential"
-        }
-      }
+      "onError": "continueErrorOutput"
     },
     {
       "id": "2341c89a-9a09-42ed-8006-84b7abf4d751",
-      "name": "Scrub Signatures & Bank Accts",
+      "name": "Scrub Signatures and Bank Accts",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        2160,
-        220
+        1184,
+        416
       ],
       "parameters": {
         "mode": "runOnceForAllItems",
         "language": "javaScript",
-        "jsCode": "const inv = $('Batch AR Invoices (Size 10)').first()?.json || {};\nconst msgs = $input.all().map((i) => i.json || {});\nconst scrub = (s) => String(s || '')\n  .split(/--\\s*\\n|Sent from my/i)[0]\n  .replace(/[A-Z]{2}\\d{2}[A-Z0-9]{11,30}/gi, '[REDACTED_IBAN]')\n  .replace(/\\b\\d{8,19}\\b/g, '[REDACTED_ACCT]');\nconst threadText = msgs.map((m) => scrub(m.snippet || m.text || '')).filter(Boolean).join('\\n---\\n').slice(0, 4000);\nreturn [{ json: { ...inv, scrubbed_thread_text: threadText || 'NO_EMAIL_ACTIVITY_14D' } }];"
+        "jsCode": "const inv = $('Batch AR Invoices Size 10').first()?.json || {};\nconst msgs = $input.all().map((i) => i.json || {});\nconst scrub = (s) => String(s || '')\n  .split(/--\\s*\\n|Sent from my/i)[0]\n  .replace(/[A-Z]{2}\\d{2}[A-Z0-9]{11,30}/gi, '[REDACTED_IBAN]')\n  .replace(/\\b\\d{8,19}\\b/g, '[REDACTED_ACCT]');\nconst threadText = msgs.map((m) => scrub(m.snippet || m.text || '')).filter(Boolean).join('\\n---\\n').slice(0, 4000);\nreturn [{ json: { ...inv, scrubbed_thread_text: threadText || 'NO_EMAIL_ACTIVITY_14D' } }];"
       },
       "notes": "Why Code: Strips email signatures, bank routing/IBAN numbers, and secrets before passing 14-day domain thread snippets to the LLM."
     },
@@ -156,8 +191,8 @@
       "type": "@n8n/n8n-nodes-langchain.chainLlm",
       "typeVersion": 1.9,
       "position": [
-        2480,
-        220
+        1184,
+        640
       ],
       "parameters": {
         "promptType": "define",
@@ -183,8 +218,8 @@
       "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
       "typeVersion": 1.3,
       "position": [
-        2420,
-        480
+        1104,
+        864
       ],
       "parameters": {
         "model": {
@@ -197,11 +232,6 @@
           "timeout": 15000,
           "maxRetries": 2
         }
-      },
-      "credentials": {
-        "openAiApi": {
-          "name": "OpenAI API Credential"
-        }
       }
     },
     {
@@ -210,8 +240,8 @@
       "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
       "typeVersion": 1.3,
       "position": [
-        2660,
-        480
+        1264,
+        864
       ],
       "parameters": {
         "schemaType": "manual",
@@ -221,12 +251,12 @@
     },
     {
       "id": "ad03e554-f2d4-4cef-ac59-5b63cf197be7",
-      "name": "Batch AR Invoices (Size 10)",
+      "name": "Batch AR Invoices Size 10",
       "type": "n8n-nodes-base.splitInBatches",
       "typeVersion": 3,
       "position": [
-        1520,
-        340
+        1184,
+        1024
       ],
       "parameters": {
         "batchSize": 10
@@ -238,8 +268,8 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.5,
       "position": [
-        2820,
-        340
+        1184,
+        1248
       ],
       "parameters": {
         "mode": "manual",
@@ -261,38 +291,6 @@
           ]
         }
       }
-    },
-    {
-      "id": "9fca8da9-91ed-4222-8783-1fc8d2108d9e",
-      "name": "Sticky Note 9b04c49d",
-      "type": "n8n-nodes-base.stickyNote",
-      "typeVersion": 1,
-      "position": [
-        180,
-        160
-      ],
-      "parameters": {
-        "content": "## 1. Freshness Gate (<24h) & Aging Buckets\n- Checks bank_sync_watermark < 24h & ar_reminder_log dedupe\n- Computes -3d, 0d, +7d, +14d, +30d buckets",
-        "color": 5,
-        "width": 1200,
-        "height": 340
-      }
-    },
-    {
-      "id": "60410b23-1c59-48cb-a5dd-aff72ad3b5c1",
-      "name": "Sticky Note e2473c11",
-      "type": "n8n-nodes-base.stickyNote",
-      "typeVersion": 1,
-      "position": [
-        1440,
-        80
-      ],
-      "parameters": {
-        "content": "## 2. Batched Domain-Wide Gmail Scan & AI Classifier (AI Boundary)\n- Processes batches of 10; searches entire client domain newer_than:14d\n- Scrubs signatures/IBANs; any error falls back safely to Draft-only",
-        "color": 6,
-        "width": 1620,
-        "height": 680
-      }
     }
   ],
   "connections": {
@@ -300,14 +298,14 @@
       "main": [
         [
           {
-            "node": "Check <24h Watermark & AR Log",
+            "node": "Check Under 24h Watermark and AR Log",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Check <24h Watermark & AR Log": {
+    "Check Under 24h Watermark and AR Log": {
       "main": [
         [
           {
@@ -322,29 +320,29 @@
       "main": [
         [
           {
-            "node": "Freshness & Aging Bucket Engine",
+            "node": "Freshness and Aging Bucket Engine",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Freshness & Aging Bucket Engine": {
+    "Freshness and Aging Bucket Engine": {
       "main": [
         [
           {
-            "node": "Batch AR Invoices (Size 10)",
+            "node": "Batch AR Invoices Size 10",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Search Client Domain (14d)": {
+    "Search Client Domain 14d": {
       "main": [
         [
           {
-            "node": "Scrub Signatures & Bank Accts",
+            "node": "Scrub Signatures and Bank Accts",
             "type": "main",
             "index": 0
           }
@@ -358,7 +356,7 @@
         ]
       ]
     },
-    "Scrub Signatures & Bank Accts": {
+    "Scrub Signatures and Bank Accts": {
       "main": [
         [
           {
@@ -373,7 +371,7 @@
       "main": [
         [
           {
-            "node": "Batch AR Invoices (Size 10)",
+            "node": "Batch AR Invoices Size 10",
             "type": "main",
             "index": 0
           }
@@ -409,18 +407,18 @@
         ]
       ]
     },
-    "Batch AR Invoices (Size 10)": {
+    "Batch AR Invoices Size 10": {
       "main": [
         [
           {
-            "node": "Finalize Sweep Summary (Limit 1)",
+            "node": "Finalize Sweep Summary Limit 1",
             "type": "main",
             "index": 0
           }
         ],
         [
           {
-            "node": "Search Client Domain (14d)",
+            "node": "Search Client Domain 14d",
             "type": "main",
             "index": 0
           }
@@ -431,7 +429,7 @@
       "main": [
         [
           {
-            "node": "Batch AR Invoices (Size 10)",
+            "node": "Batch AR Invoices Size 10",
             "type": "main",
             "index": 0
           }
@@ -444,5 +442,7 @@
     "availableInMCP": true,
     "errorWorkflow": "REPLACE_WITH_S5_SW05_WORKFLOW_ID"
   },
-  "pinData": {}
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
 }

@@ -3,13 +3,108 @@
   "active": false,
   "nodes": [
     {
+      "id": "153c47b9-4490-574f-acbf-86bf4905a451",
+      "name": "Workflow Overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -704,
+        0
+      ],
+      "parameters": {
+        "content": "## S5-MW00: AR Reconciliation and Chaser Orchestrator\n\n### How it works\n\nBuilt for B2B bank-feed and Stripe payout reconciliation plus freshness-gated, domain-reply-aware overdue AR follow-ups. This workflow isolates AI parsing from deterministic math, locks, and external writes.\n\n1. 1. Multi-Trigger Bank, Stripe, AR and Slack Ingestion.\n2. 2. Serialized Bank/Stripe Ingestion and Tier 1/2/3 Matching.\n3. 3. Freshness-Gated Aging and Domain-Wide AI Chaser (SW03 to SW04).\n4. 4. Atomic Finance Slack Approval Execution (SW04).\n\n### Setup\n\n1. Apply sql/schema.sql in PostgreSQL for bank_transactions, reconciliation_proposals, ar_reminder_log, bank_sync_watermark, alert_cooldowns, workflow_heartbeats.\n2. Import SW01 through SW05 first, bind sub-workflow IDs, and set SW05 as Error Workflow.\n3. Bind PostgreSQL, QuickBooks OAuth2, Stripe API, Google Drive OAuth2, Gmail OAuth2, Slack API, OpenAI API, and SMTP credentials and keep inactive while testing.\n4. Pin a 4,975 dollar wire against a 5,000 dollar invoice for the 25 dollar fee write-off proposal, a STRIPE PAYOUT CSV row, and a stale bank watermark over 24 hours.\n\n### Customization\n\n- Adjust the 15 to 40 dollar wire-fee shortfall band, 24-hour bank freshness gate, or aging bucket schedule (-3d, 0d, +7d, +14d, +30d) inside the Code nodes.",
+        "width": 592,
+        "height": 896
+      }
+    },
+    {
+      "id": "dc5ea09b-efce-50f9-9266-add8f9ced6d9",
+      "name": "Section 1",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "content": "## 1. Multi-Trigger Bank, Stripe, AR and Slack Ingestion\n\n08:30 bank sync, 09:00 AR sweep, Drive CSV watch, Stripe payout.paid and Slack hook. Raw-body SHA-256 + immediate 200 OK + uniform Set envelopes.",
+        "width": 1248,
+        "height": 1280,
+        "color": 7
+      }
+    },
+    {
+      "id": "0be0b48c-46aa-5a48-aafe-d3243a946780",
+      "name": "Section 2",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1296,
+        0
+      ],
+      "parameters": {
+        "content": "## 2. Serialized Bank/Stripe Ingestion and Tier 1/2/3 Matching\n\npg_advisory_xact_lock prevents concurrent runs and writes s5_bank_sync heartbeat. Excludes STRIPE clearing rows and routes $15-$40 wire-fee shortfalls to Slack HITL.",
+        "width": 992,
+        "height": 1280,
+        "color": 7
+      }
+    },
+    {
+      "id": "ce560a6e-170d-5956-9b3d-cc8e379536cb",
+      "name": "Section 3",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2336,
+        0
+      ],
+      "parameters": {
+        "content": "## 3. Freshness-Gated Aging and Domain-Wide AI Chaser (SW03 to SW04)\n\nChecks <24h bank_sync_watermark + 14-day client domain Gmail threads. Blocks auto-send when stale/overdue/non-silent to Draft + Slack warning.",
+        "width": 480,
+        "height": 1280,
+        "color": 7
+      }
+    },
+    {
+      "id": "40cb5782-4822-5f7d-ac15-770db0bf55d9",
+      "name": "Section 4",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        1360
+      ],
+      "parameters": {
+        "content": "## 4. Atomic Finance Slack Approval Execution (SW04)\n\nApplies approved QBO payments and wire-fee write-offs atomically.",
+        "width": 480,
+        "height": 608,
+        "color": 7
+      }
+    },
+    {
+      "id": "ef049a5c-67a3-544a-85a8-42c428397ebf",
+      "name": "Critical Guardrail Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        944,
+        -208
+      ],
+      "parameters": {
+        "content": "### Critical Guardrail\n\nKeep `Route Bank AR Slack Event` active and verified before enabling production triggers so unverified payloads or duplicate mutations never execute.",
+        "width": 400,
+        "height": 144,
+        "color": 3
+      }
+    },
+    {
       "id": "c52f0e5e-22b1-4dbe-a34a-af13788721ac",
-      "name": "08:30 Mon\u2013Fri Bank Sync",
+      "name": "Run 08 30 Mon-Fri Bank Sync",
       "type": "n8n-nodes-base.scheduleTrigger",
       "typeVersion": 1.4,
       "position": [
-        240,
-        200
+        64,
+        192
       ],
       "parameters": {
         "rule": {
@@ -28,8 +123,8 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.5,
       "position": [
-        560,
-        200
+        320,
+        192
       ],
       "parameters": {
         "mode": "manual",
@@ -66,12 +161,12 @@
     },
     {
       "id": "4c1d423e-9487-4e87-9fac-cdc79a71b60c",
-      "name": "Route Bank / AR / Slack Event",
+      "name": "Route Bank AR Slack Event",
       "type": "n8n-nodes-base.switch",
       "typeVersion": 3.5,
       "position": [
-        1520,
-        640
+        1088,
+        192
       ],
       "parameters": {
         "mode": "rules",
@@ -163,8 +258,8 @@
       "type": "n8n-nodes-base.googleDriveTrigger",
       "typeVersion": 1,
       "position": [
-        240,
-        420
+        64,
+        416
       ],
       "parameters": {
         "pollTimes": {
@@ -183,11 +278,6 @@
           "value": "SANDBOX_BANK_CSV_FOLDER"
         },
         "event": "fileCreated"
-      },
-      "credentials": {
-        "googleDriveOAuth2Api": {
-          "name": "Google Drive OAuth2 Credential"
-        }
       }
     },
     {
@@ -196,8 +286,8 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.5,
       "position": [
-        560,
-        420
+        320,
+        416
       ],
       "parameters": {
         "mode": "manual",
@@ -234,22 +324,17 @@
     },
     {
       "id": "dc707dde-6307-4195-bd81-4f46504972cf",
-      "name": "Receive Stripe payout.paid",
+      "name": "Receive Stripe Payout Paid",
       "type": "n8n-nodes-base.stripeTrigger",
       "typeVersion": 1,
       "position": [
-        240,
+        64,
         640
       ],
       "parameters": {
         "events": [
           "payout.paid"
         ]
-      },
-      "credentials": {
-        "stripeApi": {
-          "name": "Stripe API Credential"
-        }
       }
     },
     {
@@ -258,7 +343,7 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.5,
       "position": [
-        560,
+        320,
         640
       ],
       "parameters": {
@@ -296,12 +381,12 @@
     },
     {
       "id": "541fcc92-55ee-476d-97e2-9d77967f4fa0",
-      "name": "09:00 Mon\u2013Fri AR Sweep",
+      "name": "Run 09 00 Mon-Fri AR Sweep",
       "type": "n8n-nodes-base.scheduleTrigger",
       "typeVersion": 1.4,
       "position": [
-        240,
-        860
+        64,
+        864
       ],
       "parameters": {
         "rule": {
@@ -320,8 +405,8 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.5,
       "position": [
-        560,
-        860
+        320,
+        864
       ],
       "parameters": {
         "mode": "manual",
@@ -350,8 +435,8 @@
       "type": "n8n-nodes-base.webhook",
       "typeVersion": 2.2,
       "position": [
-        240,
-        1100
+        64,
+        1088
       ],
       "parameters": {
         "httpMethod": "POST",
@@ -369,8 +454,8 @@
       "type": "n8n-nodes-base.crypto",
       "typeVersion": 2,
       "position": [
-        540,
-        1100
+        320,
+        1088
       ],
       "parameters": {
         "action": "hash",
@@ -386,8 +471,8 @@
       "type": "n8n-nodes-base.respondToWebhook",
       "typeVersion": 1.5,
       "position": [
-        840,
-        1100
+        576,
+        192
       ],
       "parameters": {
         "respondWith": "json",
@@ -403,8 +488,8 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.5,
       "position": [
-        1140,
-        1100
+        832,
+        192
       ],
       "parameters": {
         "mode": "manual",
@@ -441,20 +526,18 @@
     },
     {
       "id": "ba751223-2309-4dd9-b38b-761742c6ee9e",
-      "name": "Advisory Lock & Sync Heartbeat",
+      "name": "Advisory Lock and Sync Heartbeat",
       "type": "n8n-nodes-base.postgres",
       "typeVersion": 2.8,
       "position": [
-        1900,
-        280
+        1360,
+        192
       ],
       "parameters": {
         "operation": "executeQuery",
-        "query": "SELECT pg_advisory_xact_lock(505001); INSERT INTO workflow_heartbeats (service_name, last_ok_at, status) VALUES ('s5_bank_sync', NOW(), 'OK') ON CONFLICT (service_name) DO UPDATE SET last_ok_at = NOW(), status = 'OK';"
-      },
-      "credentials": {
-        "postgres": {
-          "name": "PostgreSQL Credential"
+        "query": "SELECT pg_advisory_xact_lock(505001); INSERT INTO workflow_heartbeats (service_name, last_ok_at, status) VALUES ('s5_bank_sync', NOW(), 'OK') ON CONFLICT (service_name) DO UPDATE SET last_ok_at = NOW(), status = 'OK';",
+        "options": {
+          "queryReplacement": ""
         }
       },
       "retryOnFail": true,
@@ -463,12 +546,12 @@
     },
     {
       "id": "9008b4a4-0a4c-4224-ab19-7f4d20c40e76",
-      "name": "Ingest Bank / Stripe Feed (SW01)",
+      "name": "Ingest Bank Stripe Feed SW01",
       "type": "n8n-nodes-base.executeWorkflow",
       "typeVersion": 1.4,
       "position": [
-        2220,
-        280
+        1616,
+        192
       ],
       "parameters": {
         "source": "database",
@@ -481,9 +564,9 @@
         "workflowInputs": {
           "mappingMode": "defineBelow",
           "value": {
-            "feed_source": "={{ $('Route Bank / AR / Slack Event').item.json.feed_source || 'qbo_xero_feed' }}",
-            "file_id": "={{ $('Route Bank / AR / Slack Event').item.json.file_id || '' }}",
-            "payout_id": "={{ $('Route Bank / AR / Slack Event').item.json.payout_id || '' }}",
+            "feed_source": "={{ $('Route Bank AR Slack Event').item.json.feed_source || 'qbo_xero_feed' }}",
+            "file_id": "={{ $('Route Bank AR Slack Event').item.json.file_id || '' }}",
+            "payout_id": "={{ $('Route Bank AR Slack Event').item.json.payout_id || '' }}",
             "rows": "={{ [] }}"
           },
           "schema": [
@@ -529,12 +612,12 @@
     },
     {
       "id": "bdcde42d-4225-48a6-be09-a582f2e389fe",
-      "name": "Run Tier 1/2/3 Reconciler (SW02)",
+      "name": "Run Tier 1 2 3 Reconciler SW02",
       "type": "n8n-nodes-base.executeWorkflow",
       "typeVersion": 1.4,
       "position": [
-        2540,
-        280
+        1872,
+        192
       ],
       "parameters": {
         "source": "database",
@@ -565,12 +648,12 @@
     },
     {
       "id": "902d08c5-6963-41be-b04f-12ec3d2ccaf2",
-      "name": "Route Recon HITL Card (SW04)",
+      "name": "Route Recon HITL Card SW04",
       "type": "n8n-nodes-base.executeWorkflow",
       "typeVersion": 1.4,
       "position": [
-        2860,
-        280
+        2128,
+        192
       ],
       "parameters": {
         "source": "database",
@@ -741,12 +824,12 @@
     },
     {
       "id": "59db1333-c958-42c8-a2de-34703a309dfe",
-      "name": "Scan Aging & Domain AI (SW03)",
+      "name": "Scan Aging and Domain AI SW03",
       "type": "n8n-nodes-base.executeWorkflow",
       "typeVersion": 1.4,
       "position": [
-        1900,
-        680
+        2400,
+        192
       ],
       "parameters": {
         "source": "database",
@@ -797,12 +880,12 @@
     },
     {
       "id": "d60adfb0-6f0b-4d49-90a8-1075060870ba",
-      "name": "Route Freshness-Gated AR (SW04)",
+      "name": "Route Freshness-Gated AR SW04",
       "type": "n8n-nodes-base.executeWorkflow",
       "typeVersion": 1.4,
       "position": [
-        2240,
-        680
+        2656,
+        192
       ],
       "parameters": {
         "source": "database",
@@ -973,12 +1056,12 @@
     },
     {
       "id": "34998ef3-e156-402e-9b62-c0a6796bd115",
-      "name": "Execute Slack Approval (SW04)",
+      "name": "Execute Slack Approval SW04",
       "type": "n8n-nodes-base.executeWorkflow",
       "typeVersion": 1.4,
       "position": [
-        1900,
-        1020
+        64,
+        1776
       ],
       "parameters": {
         "source": "database",
@@ -1148,88 +1231,19 @@
       }
     },
     {
-      "id": "b1ccec4a-ec22-43ee-b89f-afe27c897347",
-      "name": "Sticky Note cb67591f",
-      "type": "n8n-nodes-base.stickyNote",
+      "id": "94b3be8c-28a6-5175-84ce-0c2459d6f4e9",
+      "name": "Ignore Unmatched Route",
+      "type": "n8n-nodes-base.noOp",
       "typeVersion": 1,
       "position": [
-        180,
-        -100
+        64,
+        1552
       ],
-      "parameters": {
-        "content": "# S5-MW00: Bank-to-Invoice Reconciliation & Reply-Aware AR Chaser Orchestrator\nAutomates lump-sum/fee-short wire matching and batched Stripe payouts while blocking tone-deaf overdue chases.\n**AI Boundary:** LLM only classifies 14-day domain-wide email threads & drafts polite copy; integer-cents Code + Postgres enforce Stripe clearing exclusion, <24h freshness & live pre-send double checks.",
-        "color": 7,
-        "width": 2900,
-        "height": 140
-      }
-    },
-    {
-      "id": "9664e9bb-ac31-4a9b-a5b1-286482277e38",
-      "name": "Sticky Note 7ab4809b",
-      "type": "n8n-nodes-base.stickyNote",
-      "typeVersion": 1,
-      "position": [
-        180,
-        70
-      ],
-      "parameters": {
-        "content": "## 1. Multi-Trigger Bank, Stripe, AR & Slack Ingestion\n- 08:30 bank sync, 09:00 AR sweep, Drive CSV watch, Stripe payout.paid & Slack hook\n- Raw-body SHA-256 + immediate 200 OK + uniform Set envelopes",
-        "color": 5,
-        "width": 1200,
-        "height": 1170
-      }
-    },
-    {
-      "id": "3fc61fb3-c95a-45f6-a981-e6c1e775344b",
-      "name": "Sticky Note 2678c950",
-      "type": "n8n-nodes-base.stickyNote",
-      "typeVersion": 1,
-      "position": [
-        1820,
-        140
-      ],
-      "parameters": {
-        "content": "## 2. Serialized Bank/Stripe Ingestion & Tier 1/2/3 Matching (SW01 -> SW02 -> SW04)\n- pg_advisory_xact_lock prevents concurrent runs & writes s5_bank_sync heartbeat\n- Excludes STRIPE clearing rows & routes $15\u2013$40 wire-fee shortfalls to Slack HITL",
-        "color": 4,
-        "width": 1260,
-        "height": 320
-      }
-    },
-    {
-      "id": "caa33d6e-5248-4cdf-b77d-9cb42e585557",
-      "name": "Sticky Note 99661743",
-      "type": "n8n-nodes-base.stickyNote",
-      "typeVersion": 1,
-      "position": [
-        1820,
-        540
-      ],
-      "parameters": {
-        "content": "## 3. Freshness-Gated Aging & Domain-Wide AI Chaser (SW03 -> SW04)\n- Checks <24h bank_sync_watermark + 14-day client domain Gmail threads\n- Blocks auto-send when stale/overdue/non-silent -> Draft + Slack warning",
-        "color": 6,
-        "width": 700,
-        "height": 300
-      }
-    },
-    {
-      "id": "23428d0d-cb6a-47c4-a657-9623277a34cf",
-      "name": "Sticky Note 1b6f6e4e",
-      "type": "n8n-nodes-base.stickyNote",
-      "typeVersion": 1,
-      "position": [
-        1820,
-        900
-      ],
-      "parameters": {
-        "content": "## 4. Atomic Finance Slack Approval Execution (SW04)\n- Applies approved QBO payments & wire-fee write-offs atomically",
-        "color": 3,
-        "width": 520,
-        "height": 260
-      }
+      "parameters": {}
     }
   ],
   "connections": {
-    "08:30 Mon\u2013Fri Bank Sync": {
+    "Run 08 30 Mon-Fri Bank Sync": {
       "main": [
         [
           {
@@ -1244,32 +1258,39 @@
       "main": [
         [
           {
-            "node": "Route Bank / AR / Slack Event",
+            "node": "Route Bank AR Slack Event",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Route Bank / AR / Slack Event": {
+    "Route Bank AR Slack Event": {
       "main": [
         [
           {
-            "node": "Advisory Lock & Sync Heartbeat",
+            "node": "Advisory Lock and Sync Heartbeat",
             "type": "main",
             "index": 0
           }
         ],
         [
           {
-            "node": "Scan Aging & Domain AI (SW03)",
+            "node": "Scan Aging and Domain AI SW03",
             "type": "main",
             "index": 0
           }
         ],
         [
           {
-            "node": "Execute Slack Approval (SW04)",
+            "node": "Execute Slack Approval SW04",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Ignore Unmatched Route",
             "type": "main",
             "index": 0
           }
@@ -1291,14 +1312,14 @@
       "main": [
         [
           {
-            "node": "Route Bank / AR / Slack Event",
+            "node": "Route Bank AR Slack Event",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Receive Stripe payout.paid": {
+    "Receive Stripe Payout Paid": {
       "main": [
         [
           {
@@ -1313,14 +1334,14 @@
       "main": [
         [
           {
-            "node": "Route Bank / AR / Slack Event",
+            "node": "Route Bank AR Slack Event",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "09:00 Mon\u2013Fri AR Sweep": {
+    "Run 09 00 Mon-Fri AR Sweep": {
       "main": [
         [
           {
@@ -1335,7 +1356,7 @@
       "main": [
         [
           {
-            "node": "Route Bank / AR / Slack Event",
+            "node": "Route Bank AR Slack Event",
             "type": "main",
             "index": 0
           }
@@ -1379,51 +1400,51 @@
       "main": [
         [
           {
-            "node": "Route Bank / AR / Slack Event",
+            "node": "Route Bank AR Slack Event",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Advisory Lock & Sync Heartbeat": {
+    "Advisory Lock and Sync Heartbeat": {
       "main": [
         [
           {
-            "node": "Ingest Bank / Stripe Feed (SW01)",
+            "node": "Ingest Bank Stripe Feed SW01",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Ingest Bank / Stripe Feed (SW01)": {
+    "Ingest Bank Stripe Feed SW01": {
       "main": [
         [
           {
-            "node": "Run Tier 1/2/3 Reconciler (SW02)",
+            "node": "Run Tier 1 2 3 Reconciler SW02",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Run Tier 1/2/3 Reconciler (SW02)": {
+    "Run Tier 1 2 3 Reconciler SW02": {
       "main": [
         [
           {
-            "node": "Route Recon HITL Card (SW04)",
+            "node": "Route Recon HITL Card SW04",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Scan Aging & Domain AI (SW03)": {
+    "Scan Aging and Domain AI SW03": {
       "main": [
         [
           {
-            "node": "Route Freshness-Gated AR (SW04)",
+            "node": "Route Freshness-Gated AR SW04",
             "type": "main",
             "index": 0
           }
@@ -1436,5 +1457,7 @@
     "availableInMCP": true,
     "errorWorkflow": "REPLACE_WITH_S5_SW05_WORKFLOW_ID"
   },
-  "pinData": {}
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
 }

@@ -3,13 +3,60 @@
   "active": false,
   "nodes": [
     {
+      "id": "08541f01-58d1-5bcd-a52c-625243595c6c",
+      "name": "Workflow Overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -704,
+        0
+      ],
+      "parameters": {
+        "content": "## S5-SW02: Deterministic Integer-Cents Reconciliation Engine\n\n### How it works\n\nBuilt for B2B bank-feed and Stripe payout reconciliation plus freshness-gated, domain-reply-aware overdue AR follow-ups. This workflow coordinates intake, validation, deterministic checks, and guarded downstream execution while keeping all mutations isolated from AI steps.\n\n1. Open Invoice Fetch and Input Merge: Pulls live QBO/Xero open invoices and merges with normalized bank rows.\n2. Deterministic Integer-Cents Tier 1/2/3 Engine: Exact ref, 2-3 invoice subset-sum (cap 50/client), $15-$40 wire-fee write-off. Excludes STRIPE clearing rows and persists proposals to Postgres.\n\n### Setup\n\n1. Apply sql/schema.sql in PostgreSQL to provision bank_transactions, reconciliation_proposals, ar_reminder_log, bank_sync_watermark, alert_cooldowns, workflow_heartbeats.\n2. Import SW01 through SW05 first, then bind real sub-workflow IDs and attach SW05 as the Error Workflow.\n3. Connect PostgreSQL, QuickBooks OAuth2, Stripe API, Google Drive OAuth2, Gmail OAuth2, Slack API, OpenAI API, and SMTP credentials, keeping this workflow inactive during testing.\n4. Pin a 4,975 dollar wire against a 5,000 dollar invoice for the 25 dollar fee write-off proposal, a STRIPE PAYOUT CSV row, and a stale bank watermark over 24 hours.\n\n### Customization\n\n- Adjust the 15 to 40 dollar wire-fee shortfall band, 24-hour bank freshness gate, or aging bucket schedule (-3d, 0d, +7d, +14d, +30d) inside the Code nodes.\n- Update Slack channels, approval recipients, and error alert webhooks in the configuration nodes before activation.",
+        "width": 592,
+        "height": 976
+      }
+    },
+    {
+      "id": "f8e97c09-be35-547d-899a-2429d247f6bb",
+      "name": "Section 1",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "content": "## 1. Open Invoice Fetch and Input Merge\n\nPulls live QBO/Xero open invoices and merges with normalized bank rows.",
+        "width": 736,
+        "height": 832,
+        "color": 7
+      }
+    },
+    {
+      "id": "88ee015c-2cd1-5343-9752-f140d119a881",
+      "name": "Section 2",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        784,
+        0
+      ],
+      "parameters": {
+        "content": "## 2. Deterministic Integer-Cents Tier 1/2/3 Engine\n\nExact ref, 2-3 invoice subset-sum (cap 50/client), $15-$40 wire-fee write-off. Excludes STRIPE clearing rows and persists proposals to Postgres.",
+        "width": 992,
+        "height": 832,
+        "color": 7
+      }
+    },
+    {
       "id": "dfb6cda8-20ed-4184-b38e-f2453f1ad010",
       "name": "Receive Unmatched Bank Rows",
       "type": "n8n-nodes-base.executeWorkflowTrigger",
       "typeVersion": 1.3,
       "position": [
-        240,
-        340
+        64,
+        192
       ],
       "parameters": {
         "inputSource": "workflowInputs",
@@ -29,8 +76,8 @@
       "type": "n8n-nodes-base.quickbooks",
       "typeVersion": 1,
       "position": [
-        560,
-        220
+        320,
+        192
       ],
       "parameters": {
         "resource": "invoice",
@@ -39,21 +86,16 @@
       },
       "retryOnFail": true,
       "maxTries": 3,
-      "waitBetweenTries": 5000,
-      "credentials": {
-        "quickBooksOAuth2Api": {
-          "name": "QuickBooks OAuth2 Credential"
-        }
-      }
+      "waitBetweenTries": 5000
     },
     {
       "id": "777c14a1-10f2-4937-adfe-f08e5b46d8fb",
-      "name": "Combine Invoices & Bank Rows",
+      "name": "Combine Invoices and Bank Rows",
       "type": "n8n-nodes-base.merge",
       "typeVersion": 3.2,
       "position": [
-        880,
-        340
+        576,
+        192
       ],
       "parameters": {
         "mode": "append",
@@ -66,8 +108,8 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.5,
       "position": [
-        560,
-        480
+        320,
+        416
       ],
       "parameters": {
         "mode": "manual",
@@ -86,12 +128,12 @@
     },
     {
       "id": "9dcfa32f-fe28-4c44-8048-66bc4a551701",
-      "name": "Deterministic Tier 1/2/3 Reconciler",
+      "name": "Deterministic Tier 1 2 3 Reconciler",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        1220,
-        340
+        848,
+        192
       ],
       "parameters": {
         "mode": "runOnceForAllItems",
@@ -106,19 +148,14 @@
       "type": "n8n-nodes-base.postgres",
       "typeVersion": 2.8,
       "position": [
-        1540,
-        340
+        1104,
+        192
       ],
       "parameters": {
         "operation": "executeQuery",
         "query": "INSERT INTO reconciliation_proposals (proposal_id, tx_hash, match_tier, matched_invoice_ids, wire_fee_shortfall_cents, proposal_summary, status)\nVALUES ($1, $2, $3, $4::jsonb, $5, $6, CASE WHEN $3 = 'EXCLUDED_CLEARING' THEN 'EXCLUDED' ELSE 'AWAITING_HITL' END)\nON CONFLICT (proposal_id) DO NOTHING RETURNING *;",
         "options": {
           "queryReplacement": "={{ [$json.proposal_id, $json.tx_hash, $json.match_tier, JSON.stringify($json.matched_invoice_ids || []), $json.wire_fee_shortfall_cents, $json.proposal_summary] }}"
-        }
-      },
-      "credentials": {
-        "postgres": {
-          "name": "PostgreSQL Credential"
         }
       },
       "retryOnFail": true,
@@ -131,8 +168,8 @@
       "type": "n8n-nodes-base.switch",
       "typeVersion": 3.5,
       "position": [
-        1860,
-        340
+        1360,
+        192
       ],
       "parameters": {
         "mode": "rules",
@@ -151,7 +188,7 @@
                 "conditions": [
                   {
                     "id": "t1",
-                    "leftValue": "={{ String($('Deterministic Tier 1/2/3 Reconciler').item.json.match_tier || '').startsWith('TIER_1') || String($('Deterministic Tier 1/2/3 Reconciler').item.json.match_tier || '').startsWith('TIER_2') }}",
+                    "leftValue": "={{ String($('Deterministic Tier 1 2 3 Reconciler').item.json.match_tier || '').startsWith('TIER_1') || String($('Deterministic Tier 1 2 3 Reconciler').item.json.match_tier || '').startsWith('TIER_2') }}",
                     "operator": {
                       "type": "boolean",
                       "operation": "true",
@@ -176,7 +213,7 @@
                 "conditions": [
                   {
                     "id": "t3",
-                    "leftValue": "={{ $('Deterministic Tier 1/2/3 Reconciler').item.json.match_tier }}",
+                    "leftValue": "={{ $('Deterministic Tier 1 2 3 Reconciler').item.json.match_tier }}",
                     "operator": {
                       "type": "string",
                       "operation": "equals"
@@ -197,12 +234,12 @@
     },
     {
       "id": "f5cddeb7-d15d-48a7-ae6a-38643148b016",
-      "name": "Return Match Proposal (HITL)",
+      "name": "Return Match Proposal HITL",
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.5,
       "position": [
-        2200,
-        180
+        1616,
+        192
       ],
       "parameters": {
         "mode": "manual",
@@ -218,7 +255,7 @@
             {
               "id": "pr1",
               "name": "proposal",
-              "value": "={{ $('Deterministic Tier 1/2/3 Reconciler').item.json }}",
+              "value": "={{ $('Deterministic Tier 1 2 3 Reconciler').item.json }}",
               "type": "object"
             }
           ]
@@ -231,8 +268,8 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.5,
       "position": [
-        2200,
-        380
+        1616,
+        416
       ],
       "parameters": {
         "mode": "manual",
@@ -248,7 +285,7 @@
             {
               "id": "pr2",
               "name": "proposal",
-              "value": "={{ $('Deterministic Tier 1/2/3 Reconciler').item.json }}",
+              "value": "={{ $('Deterministic Tier 1 2 3 Reconciler').item.json }}",
               "type": "object"
             }
           ]
@@ -261,8 +298,8 @@
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.5,
       "position": [
-        2200,
-        560
+        1616,
+        640
       ],
       "parameters": {
         "mode": "manual",
@@ -278,43 +315,11 @@
             {
               "id": "pr3",
               "name": "proposal",
-              "value": "={{ $('Deterministic Tier 1/2/3 Reconciler').item.json }}",
+              "value": "={{ $('Deterministic Tier 1 2 3 Reconciler').item.json }}",
               "type": "object"
             }
           ]
         }
-      }
-    },
-    {
-      "id": "416f0a5d-2124-4c8e-b7c5-2a1072fe3fe2",
-      "name": "Sticky Note cf2fe9b9",
-      "type": "n8n-nodes-base.stickyNote",
-      "typeVersion": 1,
-      "position": [
-        180,
-        120
-      ],
-      "parameters": {
-        "content": "## 1. Open Invoice Fetch & Input Merge\n- Pulls live QBO/Xero open invoices & merges with normalized bank rows",
-        "color": 5,
-        "width": 880,
-        "height": 500
-      }
-    },
-    {
-      "id": "ec1370ae-39a6-4dc6-8374-9e3108907f6d",
-      "name": "Sticky Note d6653583",
-      "type": "n8n-nodes-base.stickyNote",
-      "typeVersion": 1,
-      "position": [
-        1140,
-        50
-      ],
-      "parameters": {
-        "content": "## 2. Deterministic Integer-Cents Tier 1/2/3 Engine\n- Exact ref, 2\u20133 invoice subset-sum (cap 50/client), $15\u2013$40 wire-fee write-off\n- Excludes STRIPE clearing rows & persists proposals to Postgres",
-        "color": 4,
-        "width": 1260,
-        "height": 650
       }
     }
   ],
@@ -339,18 +344,18 @@
       "main": [
         [
           {
-            "node": "Combine Invoices & Bank Rows",
+            "node": "Combine Invoices and Bank Rows",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Combine Invoices & Bank Rows": {
+    "Combine Invoices and Bank Rows": {
       "main": [
         [
           {
-            "node": "Deterministic Tier 1/2/3 Reconciler",
+            "node": "Deterministic Tier 1 2 3 Reconciler",
             "type": "main",
             "index": 0
           }
@@ -361,14 +366,14 @@
       "main": [
         [
           {
-            "node": "Combine Invoices & Bank Rows",
+            "node": "Combine Invoices and Bank Rows",
             "type": "main",
             "index": 1
           }
         ]
       ]
     },
-    "Deterministic Tier 1/2/3 Reconciler": {
+    "Deterministic Tier 1 2 3 Reconciler": {
       "main": [
         [
           {
@@ -394,7 +399,7 @@
       "main": [
         [
           {
-            "node": "Return Match Proposal (HITL)",
+            "node": "Return Match Proposal HITL",
             "type": "main",
             "index": 0
           }
@@ -421,5 +426,7 @@
     "availableInMCP": true,
     "errorWorkflow": "REPLACE_WITH_S5_SW05_WORKFLOW_ID"
   },
-  "pinData": {}
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
 }
