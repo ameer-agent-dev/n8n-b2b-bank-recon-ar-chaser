@@ -1,0 +1,1440 @@
+{
+  "name": "S5-MW00: AR Reconciliation & Chaser Orchestrator",
+  "active": false,
+  "nodes": [
+    {
+      "id": "c52f0e5e-22b1-4dbe-a34a-af13788721ac",
+      "name": "08:30 Mon\u2013Fri Bank Sync",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        240,
+        200
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "30 8 * * 1-5"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "5d6752a5-51eb-47ea-9824-f53470987615",
+      "name": "Normalize Bank Feed Trigger",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        560,
+        200
+      ],
+      "parameters": {
+        "mode": "manual",
+        "includeOtherFields": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "e1",
+              "name": "event_kind",
+              "value": "bank_sync",
+              "type": "string"
+            },
+            {
+              "id": "f1",
+              "name": "feed_source",
+              "value": "qbo_xero_feed",
+              "type": "string"
+            },
+            {
+              "id": "fi1",
+              "name": "file_id",
+              "value": "",
+              "type": "string"
+            },
+            {
+              "id": "po1",
+              "name": "payout_id",
+              "value": "",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "4c1d423e-9487-4e87-9fac-cdc79a71b60c",
+      "name": "Route Bank / AR / Slack Event",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.5,
+      "position": [
+        1520,
+        640
+      ],
+      "parameters": {
+        "mode": "rules",
+        "rules": {
+          "values": [
+            {
+              "renameOutput": true,
+              "outputKey": "bank_sync",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "r1",
+                    "leftValue": "={{ $json.event_kind }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "bank_sync"
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "renameOutput": true,
+              "outputKey": "ar_sweep",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "r2",
+                    "leftValue": "={{ $json.event_kind }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "ar_sweep"
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "renameOutput": true,
+              "outputKey": "slack_decision",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "r3",
+                    "leftValue": "={{ $json.event_kind }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "slack_decision"
+                  }
+                ],
+                "combinator": "and"
+              }
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra",
+          "renameFallbackOutput": "Other Event"
+        }
+      }
+    },
+    {
+      "id": "e51cc042-9573-47ca-bad5-9da142a34174",
+      "name": "Watch Bank CSV Folder",
+      "type": "n8n-nodes-base.googleDriveTrigger",
+      "typeVersion": 1,
+      "position": [
+        240,
+        420
+      ],
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyX",
+              "value": 5,
+              "unit": "minutes"
+            }
+          ]
+        },
+        "triggerOn": "specificFolder",
+        "folderToWatch": {
+          "__rl": true,
+          "mode": "id",
+          "value": "SANDBOX_BANK_CSV_FOLDER"
+        },
+        "event": "fileCreated"
+      },
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "name": "Google Drive OAuth2 Credential"
+        }
+      }
+    },
+    {
+      "id": "5e3918f3-d416-4cee-a54b-9711241f0adf",
+      "name": "Normalize Drive CSV Event",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        560,
+        420
+      ],
+      "parameters": {
+        "mode": "manual",
+        "includeOtherFields": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "e2",
+              "name": "event_kind",
+              "value": "bank_sync",
+              "type": "string"
+            },
+            {
+              "id": "f2",
+              "name": "feed_source",
+              "value": "drive_csv",
+              "type": "string"
+            },
+            {
+              "id": "fi2",
+              "name": "file_id",
+              "value": "={{ $json.id || 'SANDBOX_BANK_CSV_ID' }}",
+              "type": "string"
+            },
+            {
+              "id": "po2",
+              "name": "payout_id",
+              "value": "",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "dc707dde-6307-4195-bd81-4f46504972cf",
+      "name": "Receive Stripe payout.paid",
+      "type": "n8n-nodes-base.stripeTrigger",
+      "typeVersion": 1,
+      "position": [
+        240,
+        640
+      ],
+      "parameters": {
+        "events": [
+          "payout.paid"
+        ]
+      },
+      "credentials": {
+        "stripeApi": {
+          "name": "Stripe API Credential"
+        }
+      }
+    },
+    {
+      "id": "8a71b8b3-a103-4ea8-9ed5-78adbdc21c3c",
+      "name": "Normalize Stripe Payout",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        560,
+        640
+      ],
+      "parameters": {
+        "mode": "manual",
+        "includeOtherFields": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "e3",
+              "name": "event_kind",
+              "value": "bank_sync",
+              "type": "string"
+            },
+            {
+              "id": "f3",
+              "name": "feed_source",
+              "value": "stripe_payout",
+              "type": "string"
+            },
+            {
+              "id": "fi3",
+              "name": "file_id",
+              "value": "",
+              "type": "string"
+            },
+            {
+              "id": "po3",
+              "name": "payout_id",
+              "value": "={{ $json.data?.object?.id || 'po_sandbox_001' }}",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "541fcc92-55ee-476d-97e2-9d77967f4fa0",
+      "name": "09:00 Mon\u2013Fri AR Sweep",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        240,
+        860
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 9 * * 1-5"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "222abc10-7a8f-43db-94c0-9cbed47c45c5",
+      "name": "Normalize AR Aging Sweep",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        560,
+        860
+      ],
+      "parameters": {
+        "mode": "manual",
+        "includeOtherFields": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "e4",
+              "name": "event_kind",
+              "value": "ar_sweep",
+              "type": "string"
+            },
+            {
+              "id": "sd4",
+              "name": "sweep_date_iso",
+              "value": "={{ $now.toISO() }}",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "cfe8cf0e-a905-4521-877e-623ef2d2ca64",
+      "name": "Receive Slack AR Actions",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.2,
+      "position": [
+        240,
+        1100
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "slack/ar-actions",
+        "authentication": "none",
+        "responseMode": "responseNode",
+        "options": {
+          "rawBody": true
+        }
+      }
+    },
+    {
+      "id": "eb39101a-0159-4622-bf20-eaaea4d5fe85",
+      "name": "Hash Slack Raw Signature",
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 2,
+      "position": [
+        540,
+        1100
+      ],
+      "parameters": {
+        "action": "hash",
+        "type": "SHA256",
+        "value": "={{ JSON.stringify($json.body || {}) }}",
+        "dataPropertyName": "raw_sha256",
+        "encoding": "hex"
+      }
+    },
+    {
+      "id": "92626eb7-bc85-45d4-a539-e00b851d5421",
+      "name": "Respond Slack 200 OK",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        840,
+        1100
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: true }) }}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    },
+    {
+      "id": "4d52ef89-db9b-467a-b044-f6f267e56060",
+      "name": "Normalize Slack AR Decision",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        1140,
+        1100
+      ],
+      "parameters": {
+        "mode": "manual",
+        "includeOtherFields": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "e5",
+              "name": "event_kind",
+              "value": "slack_decision",
+              "type": "string"
+            },
+            {
+              "id": "p5",
+              "name": "proposal_id",
+              "value": "={{ $('Receive Slack AR Actions').item.json.body?.proposal_id || '' }}",
+              "type": "string"
+            },
+            {
+              "id": "a5",
+              "name": "slack_action",
+              "value": "={{ $('Receive Slack AR Actions').item.json.body?.action || 'approve' }}",
+              "type": "string"
+            },
+            {
+              "id": "u5",
+              "name": "approver",
+              "value": "={{ $('Receive Slack AR Actions').item.json.body?.approver || 'finance' }}",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "ba751223-2309-4dd9-b38b-761742c6ee9e",
+      "name": "Advisory Lock & Sync Heartbeat",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.8,
+      "position": [
+        1900,
+        280
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT pg_advisory_xact_lock(505001); INSERT INTO workflow_heartbeats (service_name, last_ok_at, status) VALUES ('s5_bank_sync', NOW(), 'OK') ON CONFLICT (service_name) DO UPDATE SET last_ok_at = NOW(), status = 'OK';"
+      },
+      "credentials": {
+        "postgres": {
+          "name": "PostgreSQL Credential"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "9008b4a4-0a4c-4224-ab19-7f4d20c40e76",
+      "name": "Ingest Bank / Stripe Feed (SW01)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        2220,
+        280
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "REPLACE_WITH_S5_SW01_WORKFLOW_ID"
+        },
+        "mode": "once",
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "feed_source": "={{ $('Route Bank / AR / Slack Event').item.json.feed_source || 'qbo_xero_feed' }}",
+            "file_id": "={{ $('Route Bank / AR / Slack Event').item.json.file_id || '' }}",
+            "payout_id": "={{ $('Route Bank / AR / Slack Event').item.json.payout_id || '' }}",
+            "rows": "={{ [] }}"
+          },
+          "schema": [
+            {
+              "id": "feed_source",
+              "displayName": "feed_source",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "file_id",
+              "displayName": "file_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "payout_id",
+              "displayName": "payout_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "rows",
+              "displayName": "rows",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "array"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "bdcde42d-4225-48a6-be09-a582f2e389fe",
+      "name": "Run Tier 1/2/3 Reconciler (SW02)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        2540,
+        280
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "REPLACE_WITH_S5_SW02_WORKFLOW_ID"
+        },
+        "mode": "once",
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "bank_transactions": "={{ [$json] }}"
+          },
+          "schema": [
+            {
+              "id": "bank_transactions",
+              "displayName": "bank_transactions",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "array"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "902d08c5-6963-41be-b04f-12ec3d2ccaf2",
+      "name": "Route Recon HITL Card (SW04)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        2860,
+        280
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "REPLACE_WITH_S5_SW04_WORKFLOW_ID"
+        },
+        "mode": "once",
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "action_mode": "route_reconciliation_hitl",
+            "proposal_id": "={{ $json.proposal?.proposal_id || '' }}",
+            "match_tier": "={{ $json.proposal?.match_tier || 'TIER_3_MANUAL_REVIEW' }}",
+            "proposal_summary": "={{ $json.proposal?.proposal_summary || '' }}",
+            "invoice_id": "",
+            "doc_number": "",
+            "client_email": "",
+            "client_domain": "",
+            "reminder_stage": "",
+            "thread_status": "",
+            "bank_feed_fresh": "={{ true }}",
+            "draft_reply": "",
+            "wire_fee_shortfall_cents": "={{ Number($json.proposal?.wire_fee_shortfall_cents || 0) }}",
+            "slack_action": "",
+            "approver": ""
+          },
+          "schema": [
+            {
+              "id": "action_mode",
+              "displayName": "action_mode",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "proposal_id",
+              "displayName": "proposal_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "match_tier",
+              "displayName": "match_tier",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "proposal_summary",
+              "displayName": "proposal_summary",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "invoice_id",
+              "displayName": "invoice_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "doc_number",
+              "displayName": "doc_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "client_email",
+              "displayName": "client_email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "client_domain",
+              "displayName": "client_domain",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "reminder_stage",
+              "displayName": "reminder_stage",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "thread_status",
+              "displayName": "thread_status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "bank_feed_fresh",
+              "displayName": "bank_feed_fresh",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "boolean"
+            },
+            {
+              "id": "draft_reply",
+              "displayName": "draft_reply",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "wire_fee_shortfall_cents",
+              "displayName": "wire_fee_shortfall_cents",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "number"
+            },
+            {
+              "id": "slack_action",
+              "displayName": "slack_action",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "approver",
+              "displayName": "approver",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "59db1333-c958-42c8-a2de-34703a309dfe",
+      "name": "Scan Aging & Domain AI (SW03)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        1900,
+        680
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "REPLACE_WITH_S5_SW03_WORKFLOW_ID"
+        },
+        "mode": "once",
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "sweep_date_iso": "={{ $json.sweep_date_iso || $now.toISO() }}",
+            "bank_last_sync_iso": "",
+            "open_invoices": "={{ [] }}"
+          },
+          "schema": [
+            {
+              "id": "sweep_date_iso",
+              "displayName": "sweep_date_iso",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "bank_last_sync_iso",
+              "displayName": "bank_last_sync_iso",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "open_invoices",
+              "displayName": "open_invoices",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "array"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "d60adfb0-6f0b-4d49-90a8-1075060870ba",
+      "name": "Route Freshness-Gated AR (SW04)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        2240,
+        680
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "REPLACE_WITH_S5_SW04_WORKFLOW_ID"
+        },
+        "mode": "once",
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "action_mode": "route_ar_candidates",
+            "proposal_id": "",
+            "match_tier": "",
+            "proposal_summary": "",
+            "invoice_id": "={{ $json.invoice_id || '' }}",
+            "doc_number": "={{ $json.doc_number || '' }}",
+            "client_email": "={{ $json.client_email || '' }}",
+            "client_domain": "={{ $json.client_domain || '' }}",
+            "reminder_stage": "={{ $json.reminder_stage || 'due_today' }}",
+            "thread_status": "={{ $json.thread_status || 'dispute_or_question' }}",
+            "bank_feed_fresh": "={{ Boolean($json.bank_feed_fresh) }}",
+            "draft_reply": "={{ $json.draft_reply || '' }}",
+            "wire_fee_shortfall_cents": "={{ 0 }}",
+            "slack_action": "",
+            "approver": ""
+          },
+          "schema": [
+            {
+              "id": "action_mode",
+              "displayName": "action_mode",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "proposal_id",
+              "displayName": "proposal_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "match_tier",
+              "displayName": "match_tier",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "proposal_summary",
+              "displayName": "proposal_summary",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "invoice_id",
+              "displayName": "invoice_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "doc_number",
+              "displayName": "doc_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "client_email",
+              "displayName": "client_email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "client_domain",
+              "displayName": "client_domain",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "reminder_stage",
+              "displayName": "reminder_stage",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "thread_status",
+              "displayName": "thread_status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "bank_feed_fresh",
+              "displayName": "bank_feed_fresh",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "boolean"
+            },
+            {
+              "id": "draft_reply",
+              "displayName": "draft_reply",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "wire_fee_shortfall_cents",
+              "displayName": "wire_fee_shortfall_cents",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "number"
+            },
+            {
+              "id": "slack_action",
+              "displayName": "slack_action",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "approver",
+              "displayName": "approver",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "34998ef3-e156-402e-9b62-c0a6796bd115",
+      "name": "Execute Slack Approval (SW04)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        1900,
+        1020
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "REPLACE_WITH_S5_SW04_WORKFLOW_ID"
+        },
+        "mode": "once",
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "action_mode": "execute_slack_decision",
+            "proposal_id": "={{ $json.proposal_id }}",
+            "match_tier": "",
+            "proposal_summary": "",
+            "invoice_id": "",
+            "doc_number": "",
+            "client_email": "",
+            "client_domain": "",
+            "reminder_stage": "",
+            "thread_status": "",
+            "bank_feed_fresh": "={{ true }}",
+            "draft_reply": "",
+            "wire_fee_shortfall_cents": "={{ 0 }}",
+            "slack_action": "={{ $json.slack_action }}",
+            "approver": "={{ $json.approver }}"
+          },
+          "schema": [
+            {
+              "id": "action_mode",
+              "displayName": "action_mode",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "proposal_id",
+              "displayName": "proposal_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "match_tier",
+              "displayName": "match_tier",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "proposal_summary",
+              "displayName": "proposal_summary",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "invoice_id",
+              "displayName": "invoice_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "doc_number",
+              "displayName": "doc_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "client_email",
+              "displayName": "client_email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "client_domain",
+              "displayName": "client_domain",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "reminder_stage",
+              "displayName": "reminder_stage",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "thread_status",
+              "displayName": "thread_status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "bank_feed_fresh",
+              "displayName": "bank_feed_fresh",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "boolean"
+            },
+            {
+              "id": "draft_reply",
+              "displayName": "draft_reply",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "wire_fee_shortfall_cents",
+              "displayName": "wire_fee_shortfall_cents",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "number"
+            },
+            {
+              "id": "slack_action",
+              "displayName": "slack_action",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "approver",
+              "displayName": "approver",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "b1ccec4a-ec22-43ee-b89f-afe27c897347",
+      "name": "Sticky Note cb67591f",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        180,
+        -100
+      ],
+      "parameters": {
+        "content": "# S5-MW00: Bank-to-Invoice Reconciliation & Reply-Aware AR Chaser Orchestrator\nAutomates lump-sum/fee-short wire matching and batched Stripe payouts while blocking tone-deaf overdue chases.\n**AI Boundary:** LLM only classifies 14-day domain-wide email threads & drafts polite copy; integer-cents Code + Postgres enforce Stripe clearing exclusion, <24h freshness & live pre-send double checks.",
+        "color": 7,
+        "width": 2900,
+        "height": 140
+      }
+    },
+    {
+      "id": "9664e9bb-ac31-4a9b-a5b1-286482277e38",
+      "name": "Sticky Note 7ab4809b",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        180,
+        70
+      ],
+      "parameters": {
+        "content": "## 1. Multi-Trigger Bank, Stripe, AR & Slack Ingestion\n- 08:30 bank sync, 09:00 AR sweep, Drive CSV watch, Stripe payout.paid & Slack hook\n- Raw-body SHA-256 + immediate 200 OK + uniform Set envelopes",
+        "color": 5,
+        "width": 1200,
+        "height": 1170
+      }
+    },
+    {
+      "id": "3fc61fb3-c95a-45f6-a981-e6c1e775344b",
+      "name": "Sticky Note 2678c950",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1820,
+        140
+      ],
+      "parameters": {
+        "content": "## 2. Serialized Bank/Stripe Ingestion & Tier 1/2/3 Matching (SW01 -> SW02 -> SW04)\n- pg_advisory_xact_lock prevents concurrent runs & writes s5_bank_sync heartbeat\n- Excludes STRIPE clearing rows & routes $15\u2013$40 wire-fee shortfalls to Slack HITL",
+        "color": 4,
+        "width": 1260,
+        "height": 320
+      }
+    },
+    {
+      "id": "caa33d6e-5248-4cdf-b77d-9cb42e585557",
+      "name": "Sticky Note 99661743",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1820,
+        540
+      ],
+      "parameters": {
+        "content": "## 3. Freshness-Gated Aging & Domain-Wide AI Chaser (SW03 -> SW04)\n- Checks <24h bank_sync_watermark + 14-day client domain Gmail threads\n- Blocks auto-send when stale/overdue/non-silent -> Draft + Slack warning",
+        "color": 6,
+        "width": 700,
+        "height": 300
+      }
+    },
+    {
+      "id": "23428d0d-cb6a-47c4-a657-9623277a34cf",
+      "name": "Sticky Note 1b6f6e4e",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1820,
+        900
+      ],
+      "parameters": {
+        "content": "## 4. Atomic Finance Slack Approval Execution (SW04)\n- Applies approved QBO payments & wire-fee write-offs atomically",
+        "color": 3,
+        "width": 520,
+        "height": 260
+      }
+    }
+  ],
+  "connections": {
+    "08:30 Mon\u2013Fri Bank Sync": {
+      "main": [
+        [
+          {
+            "node": "Normalize Bank Feed Trigger",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Bank Feed Trigger": {
+      "main": [
+        [
+          {
+            "node": "Route Bank / AR / Slack Event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route Bank / AR / Slack Event": {
+      "main": [
+        [
+          {
+            "node": "Advisory Lock & Sync Heartbeat",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Scan Aging & Domain AI (SW03)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Execute Slack Approval (SW04)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Watch Bank CSV Folder": {
+      "main": [
+        [
+          {
+            "node": "Normalize Drive CSV Event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Drive CSV Event": {
+      "main": [
+        [
+          {
+            "node": "Route Bank / AR / Slack Event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Receive Stripe payout.paid": {
+      "main": [
+        [
+          {
+            "node": "Normalize Stripe Payout",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Stripe Payout": {
+      "main": [
+        [
+          {
+            "node": "Route Bank / AR / Slack Event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "09:00 Mon\u2013Fri AR Sweep": {
+      "main": [
+        [
+          {
+            "node": "Normalize AR Aging Sweep",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize AR Aging Sweep": {
+      "main": [
+        [
+          {
+            "node": "Route Bank / AR / Slack Event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Receive Slack AR Actions": {
+      "main": [
+        [
+          {
+            "node": "Hash Slack Raw Signature",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Hash Slack Raw Signature": {
+      "main": [
+        [
+          {
+            "node": "Respond Slack 200 OK",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Respond Slack 200 OK": {
+      "main": [
+        [
+          {
+            "node": "Normalize Slack AR Decision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Slack AR Decision": {
+      "main": [
+        [
+          {
+            "node": "Route Bank / AR / Slack Event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Advisory Lock & Sync Heartbeat": {
+      "main": [
+        [
+          {
+            "node": "Ingest Bank / Stripe Feed (SW01)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ingest Bank / Stripe Feed (SW01)": {
+      "main": [
+        [
+          {
+            "node": "Run Tier 1/2/3 Reconciler (SW02)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run Tier 1/2/3 Reconciler (SW02)": {
+      "main": [
+        [
+          {
+            "node": "Route Recon HITL Card (SW04)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Scan Aging & Domain AI (SW03)": {
+      "main": [
+        [
+          {
+            "node": "Route Freshness-Gated AR (SW04)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "availableInMCP": true,
+    "errorWorkflow": "REPLACE_WITH_S5_SW05_WORKFLOW_ID"
+  },
+  "pinData": {}
+}

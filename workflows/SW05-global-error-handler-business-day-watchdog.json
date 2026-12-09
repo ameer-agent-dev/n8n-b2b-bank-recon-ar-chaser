@@ -1,0 +1,293 @@
+{
+  "name": "S5-SW05: Global Error Handler & Business-Day Watchdog",
+  "active": false,
+  "nodes": [
+    {
+      "id": "95a7e687-2675-4496-8705-0466a798ce8a",
+      "name": "Catch Suite 5 Failure",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        240,
+        260
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "b9d9c909-479f-4495-b380-b673512a6bad",
+      "name": "Scrub Bank PII & Normalize",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        560,
+        400
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const item = $input.first()?.json || {};\nconst scrub = (s) => String(s || '')\n  .replace(/[A-Z]{2}\\d{2}[A-Z0-9]{11,30}/gi, '[REDACTED_IBAN]')\n  .replace(/\\b\\d{8,19}\\b/g, '[REDACTED_ACCT]')\n  .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}/gi, '[REDACTED_EMAIL]')\n  .replace(/(sk_|rk_|xoxb-|Bearer\\s+)[A-Za-z0-9._-]+/gi, '[REDACTED_SECRET]');\nconst isError = Boolean(item.execution || item.workflow);\nconst wfName = item.workflow?.name || 'S5-AR-Watchdog';\nconst errObj = item.execution?.error || item.trigger?.error || {};\nconst errMsg = scrub(errObj.message || (isError ? 'Unhandled Suite 5 AR error' : 'Weekday 10:00 heartbeat check since 08:30'));\nconst nodeName = errObj.node?.name || (isError ? 'UnknownNode' : 'WatchdogCheck');\nreturn [{ json: { event_type: isError ? 'error' : 'watchdog', workflow_name: wfName, node_name: nodeName, error_message: errMsg, alert_seed: wfName + '|' + nodeName + '|' + errMsg.slice(0, 120) } }];"
+      },
+      "notes": "Why Code: Normalizes Error Trigger and 10:00 Mon-Fri AR watchdog events while scrubbing IBANs, bank account numbers, emails, and secrets."
+    },
+    {
+      "id": "49fc05fd-e303-40de-b347-0efed09b1dfb",
+      "name": "Business-Day Watchdog (10:00)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        240,
+        560
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 10 * * 1-5"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "34d01ea4-39c2-44d5-93df-c02d339e2d58",
+      "name": "Hash SHA-256 Alert Key",
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 2,
+      "position": [
+        860,
+        400
+      ],
+      "parameters": {
+        "action": "hash",
+        "type": "SHA256",
+        "value": "={{ $json.alert_seed }}",
+        "dataPropertyName": "alert_key",
+        "encoding": "hex"
+      }
+    },
+    {
+      "id": "77d6307f-f1bc-4a1d-b7b6-94281513cf07",
+      "name": "Check 60m Cooldown & 08:30 Sync",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.8,
+      "position": [
+        1180,
+        400
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH hb AS (\n  SELECT COALESCE(MAX(last_ok_at) < DATE_TRUNC('day', NOW()) + INTERVAL '8 hours 30 minutes', TRUE) AS sync_missed\n  FROM workflow_heartbeats WHERE service_name = 's5_bank_sync'\n),\nupsert_cd AS (\n  INSERT INTO alert_cooldowns (fingerprint, last_alerted_at, occurrence_count, last_error_message)\n  VALUES ($1, NOW(), 1, $2)\n  ON CONFLICT (fingerprint) DO UPDATE\n    SET occurrence_count = alert_cooldowns.occurrence_count + 1,\n        last_error_message = EXCLUDED.last_error_message,\n        last_alerted_at = CASE WHEN alert_cooldowns.last_alerted_at < NOW() - INTERVAL '60 minutes' THEN NOW() ELSE alert_cooldowns.last_alerted_at END\n  RETURNING (xmax = 0 OR last_alerted_at >= NOW() - INTERVAL '5 seconds') AS cooldown_elapsed\n)\nSELECT hb.sync_missed, u.cooldown_elapsed,\n       (($3 = 'error' AND u.cooldown_elapsed) OR ($3 = 'watchdog' AND hb.sync_missed AND u.cooldown_elapsed)) AS should_alert\nFROM hb CROSS JOIN upsert_cd u;",
+        "options": {
+          "queryReplacement": "={{ [$json.alert_key, $json.error_message, $json.event_type] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "name": "PostgreSQL Credential"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "702e2263-e7af-4230-aa35-80bcc18f10ce",
+      "name": "Alert Needed? (Silent Healthy)",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        1480,
+        400
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "al1",
+              "leftValue": "={{ Boolean($json.should_alert) }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              },
+              "rightValue": ""
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "38f735d1-cdfe-4418-bc2e-4aabf562d678",
+      "name": "Post Alert to Slack Webhook",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        1800,
+        300
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://hooks.slack.com/services/REPLACE/WITH/WEBHOOK",
+        "authentication": "none",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ text: '[S5 AR Watchdog] ' + $('Scrub Bank PII & Normalize').item.json.workflow_name + ' :: ' + $('Scrub Bank PII & Normalize').item.json.error_message }) }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 3000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "a29ef774-5024-4dd9-815d-a6a10b552404",
+      "name": "Send Fallback Alert Email",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        2120,
+        460
+      ],
+      "parameters": {
+        "fromEmail": "alerts@agency-ar-sandbox.local",
+        "toEmail": "finance@agency-ar-sandbox.local",
+        "subject": "=[S5 Fallback Alert] {{ $('Scrub Bank PII & Normalize').item.json.workflow_name }}",
+        "emailFormat": "text",
+        "text": "=Slack alert failed. Workflow: {{ $('Scrub Bank PII & Normalize').item.json.workflow_name }}\nError: {{ $('Scrub Bank PII & Normalize').item.json.error_message }}"
+      },
+      "credentials": {
+        "smtp": {
+          "name": "SMTP Credential"
+        }
+      }
+    },
+    {
+      "id": "d74532e8-3cfe-4385-a933-b120953cfed4",
+      "name": "Sticky Note 7cc5be5c",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        180,
+        140
+      ],
+      "parameters": {
+        "content": "## 1. Error Capture & 10:00 Mon\u2013Fri AR Watchdog\n- Verifies 08:30 bank sync heartbeat every business day\n- Scrubs IBAN/account PII & hashes SHA-256 alert_key",
+        "color": 3,
+        "width": 880,
+        "height": 540
+      }
+    },
+    {
+      "id": "90129705-1b41-44d7-acfb-e1fc07272a56",
+      "name": "Sticky Note 33b9a201",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1120,
+        140
+      ],
+      "parameters": {
+        "content": "## 2. 60-Min Cooldown & Dual-Channel Alert\n- Silent when healthy; Slack webhook with Mailpit SMTP fallback",
+        "color": 4,
+        "width": 1200,
+        "height": 540
+      }
+    }
+  ],
+  "connections": {
+    "Catch Suite 5 Failure": {
+      "main": [
+        [
+          {
+            "node": "Scrub Bank PII & Normalize",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Scrub Bank PII & Normalize": {
+      "main": [
+        [
+          {
+            "node": "Hash SHA-256 Alert Key",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Business-Day Watchdog (10:00)": {
+      "main": [
+        [
+          {
+            "node": "Scrub Bank PII & Normalize",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Hash SHA-256 Alert Key": {
+      "main": [
+        [
+          {
+            "node": "Check 60m Cooldown & 08:30 Sync",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check 60m Cooldown & 08:30 Sync": {
+      "main": [
+        [
+          {
+            "node": "Alert Needed? (Silent Healthy)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Alert Needed? (Silent Healthy)": {
+      "main": [
+        [
+          {
+            "node": "Post Alert to Slack Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Post Alert to Slack Webhook": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Send Fallback Alert Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "availableInMCP": true
+  },
+  "pinData": {}
+}

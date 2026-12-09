@@ -1,0 +1,425 @@
+{
+  "name": "S5-SW02: Deterministic Integer-Cents Reconciliation Engine",
+  "active": false,
+  "nodes": [
+    {
+      "id": "dfb6cda8-20ed-4184-b38e-f2453f1ad010",
+      "name": "Receive Unmatched Bank Rows",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        240,
+        340
+      ],
+      "parameters": {
+        "inputSource": "workflowInputs",
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "bank_transactions",
+              "type": "array"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "b1e14ab6-b44d-4323-9ba9-e070cbcefc8f",
+      "name": "Fetch Open QBO Invoices",
+      "type": "n8n-nodes-base.quickbooks",
+      "typeVersion": 1,
+      "position": [
+        560,
+        220
+      ],
+      "parameters": {
+        "resource": "invoice",
+        "operation": "getAll",
+        "returnAll": true
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "credentials": {
+        "quickBooksOAuth2Api": {
+          "name": "QuickBooks OAuth2 Credential"
+        }
+      }
+    },
+    {
+      "id": "777c14a1-10f2-4937-adfe-f08e5b46d8fb",
+      "name": "Combine Invoices & Bank Rows",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        880,
+        340
+      ],
+      "parameters": {
+        "mode": "append",
+        "numberInputs": 2
+      }
+    },
+    {
+      "id": "d8aad966-a35c-4208-a4f2-6a2f4d6ebf64",
+      "name": "Forward Normalized Bank Rows",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        560,
+        480
+      ],
+      "parameters": {
+        "mode": "manual",
+        "includeOtherFields": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "bt",
+              "name": "bank_transactions",
+              "value": "={{ $json.bank_transactions || [] }}",
+              "type": "array"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "9dcfa32f-fe28-4c44-8048-66bc4a551701",
+      "name": "Deterministic Tier 1/2/3 Reconciler",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1220,
+        340
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const trig = $('Receive Unmatched Bank Rows').first()?.json || {};\nconst qboRaw = $('Fetch Open QBO Invoices').all().map((i) => i.json || {}).filter((inv) => inv.invoice_id || inv.Id);\nconst txs = Array.isArray(trig.bank_transactions) ? trig.bank_transactions : [];\nconst openInvoices = (qboRaw.length ? qboRaw : (Array.isArray(trig.open_invoices) ? trig.open_invoices : [])).map((inv) => ({\n  invoice_id: String(inv.invoice_id || inv.Id),\n  doc_number: String(inv.doc_number || inv.DocNumber || ''),\n  client_name: String(inv.client_name || inv.CustomerRef?.name || '').toUpperCase().trim(),\n  balance_cents: inv.balance_cents !== undefined ? Math.round(Number(inv.balance_cents)) : Math.round(Number(inv.Balance || inv.TotalAmt || 0) * 100),\n}));\n\nconst proposals = [];\nfor (const tx of txs) {\n  if (tx.is_stripe_clearing) {\n    proposals.push({\n      json: {\n        proposal_id: 'PROP-' + String(tx.tx_hash || '').slice(0, 12),\n        tx_hash: tx.tx_hash || '',\n        match_tier: 'EXCLUDED_CLEARING',\n        matched_invoice_ids: [],\n        wire_fee_shortfall_cents: 0,\n        proposal_summary: 'Excluded Stripe clearing deposit (reconciled via po_... Balance Transactions).',\n      },\n    });\n    continue;\n  }\n  const amt = Math.round(Number(tx.amount_cents || 0));\n  const payer = String(tx.payer_clean || '').toUpperCase();\n  const memo = String(tx.reference_memo || '').toUpperCase();\n\n  const t1 = openInvoices.find((inv) => inv.doc_number && memo.includes(inv.doc_number.toUpperCase()) && inv.balance_cents === amt);\n  if (t1) {\n    proposals.push({\n      json: {\n        proposal_id: 'PROP-' + String(tx.tx_hash || '').slice(0, 12),\n        tx_hash: tx.tx_hash || '',\n        match_tier: 'TIER_1_EXACT_REF',\n        matched_invoice_ids: [t1.invoice_id],\n        wire_fee_shortfall_cents: 0,\n        proposal_summary: 'Exact ref ' + t1.doc_number + ' & exact cents (' + amt + 'c).',\n      },\n    });\n    continue;\n  }\n\n  const clientInvs = openInvoices.filter((inv) => inv.client_name && (payer.includes(inv.client_name) || inv.client_name.includes(payer))).slice(0, 50);\n\n  const t2Exact = clientInvs.filter((inv) => inv.balance_cents === amt);\n  if (t2Exact.length === 1) {\n    proposals.push({\n      json: {\n        proposal_id: 'PROP-' + String(tx.tx_hash || '').slice(0, 12),\n        tx_hash: tx.tx_hash || '',\n        match_tier: 'TIER_2_EXACT_PAYER',\n        matched_invoice_ids: [t2Exact[0].invoice_id],\n        wire_fee_shortfall_cents: 0,\n        proposal_summary: 'Exact payer & cents match on ' + t2Exact[0].doc_number + '.',\n      },\n    });\n    continue;\n  }\n\n  const t2Fee = clientInvs.filter((inv) => {\n    const diff = inv.balance_cents - amt;\n    return diff >= 1500 && diff <= 4000;\n  });\n  if (t2Fee.length === 1) {\n    const shortfall = t2Fee[0].balance_cents - amt;\n    proposals.push({\n      json: {\n        proposal_id: 'PROP-' + String(tx.tx_hash || '').slice(0, 12),\n        tx_hash: tx.tx_hash || '',\n        match_tier: 'TIER_2_WIRE_FEE_SHORTFALL',\n        matched_invoice_ids: [t2Fee[0].invoice_id],\n        wire_fee_shortfall_cents: shortfall,\n        proposal_summary: 'Accept $' + (shortfall / 100).toFixed(2) + ' Bank Fee Write-Off?',\n      },\n    });\n    continue;\n  }\n\n  const subsets = [];\n  for (let i = 0; i < clientInvs.length; i++) {\n    for (let j = i + 1; j < clientInvs.length; j++) {\n      if (clientInvs[i].balance_cents + clientInvs[j].balance_cents === amt) {\n        subsets.push([clientInvs[i].invoice_id, clientInvs[j].invoice_id]);\n      }\n      for (let k = j + 1; k < clientInvs.length; k++) {\n        if (clientInvs[i].balance_cents + clientInvs[j].balance_cents + clientInvs[k].balance_cents === amt) {\n          subsets.push([clientInvs[i].invoice_id, clientInvs[j].invoice_id, clientInvs[k].invoice_id]);\n        }\n      }\n    }\n  }\n  if (subsets.length === 1) {\n    proposals.push({\n      json: {\n        proposal_id: 'PROP-' + String(tx.tx_hash || '').slice(0, 12),\n        tx_hash: tx.tx_hash || '',\n        match_tier: 'TIER_2_SUBSET_SUM',\n        matched_invoice_ids: subsets[0],\n        wire_fee_shortfall_cents: 0,\n        proposal_summary: 'Unique ' + subsets[0].length + '-invoice lump-sum match for ' + payer + '.',\n      },\n    });\n    continue;\n  }\n\n  proposals.push({\n    json: {\n      proposal_id: 'PROP-' + String(tx.tx_hash || '').slice(0, 12),\n      tx_hash: tx.tx_hash || '',\n      match_tier: 'TIER_3_MANUAL_REVIEW',\n      matched_invoice_ids: subsets.length > 1 ? subsets[0] : [],\n      wire_fee_shortfall_cents: 0,\n      proposal_summary: subsets.length > 1 ? 'Multi-subset collision detected\u2014manual finance review required.' : 'Unmatched / partial / FX wire\u2014manual review required.',\n    },\n  });\n}\nreturn proposals;"
+      },
+      "notes": "Why Code: Integer-cents Tier 1 (exact ref+cents), Tier 2 (exact cents+payer, same-client 2-3 invoice subset-sum capped at 50/client, or 1500-4000c wire-fee shortfall band), and Tier 3 collision/partial escalation. Excludes is_stripe_clearing rows."
+    },
+    {
+      "id": "e7f5378d-dff0-4755-ae63-990e8f833d61",
+      "name": "Save Reconciliation Proposals",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.8,
+      "position": [
+        1540,
+        340
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO reconciliation_proposals (proposal_id, tx_hash, match_tier, matched_invoice_ids, wire_fee_shortfall_cents, proposal_summary, status)\nVALUES ($1, $2, $3, $4::jsonb, $5, $6, CASE WHEN $3 = 'EXCLUDED_CLEARING' THEN 'EXCLUDED' ELSE 'AWAITING_HITL' END)\nON CONFLICT (proposal_id) DO NOTHING RETURNING *;",
+        "options": {
+          "queryReplacement": "={{ [$json.proposal_id, $json.tx_hash, $json.match_tier, JSON.stringify($json.matched_invoice_ids || []), $json.wire_fee_shortfall_cents, $json.proposal_summary] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "name": "PostgreSQL Credential"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "0a132f66-4236-45d7-8698-5b784afccf46",
+      "name": "Route Match Tier",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.5,
+      "position": [
+        1860,
+        340
+      ],
+      "parameters": {
+        "mode": "rules",
+        "rules": {
+          "values": [
+            {
+              "renameOutput": true,
+              "outputKey": "TIER_1_OR_2_HITL",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "t1",
+                    "leftValue": "={{ String($('Deterministic Tier 1/2/3 Reconciler').item.json.match_tier || '').startsWith('TIER_1') || String($('Deterministic Tier 1/2/3 Reconciler').item.json.match_tier || '').startsWith('TIER_2') }}",
+                    "operator": {
+                      "type": "boolean",
+                      "operation": "true",
+                      "singleValue": true
+                    },
+                    "rightValue": ""
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "renameOutput": true,
+              "outputKey": "TIER_3_MANUAL",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "t3",
+                    "leftValue": "={{ $('Deterministic Tier 1/2/3 Reconciler').item.json.match_tier }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "TIER_3_MANUAL_REVIEW"
+                  }
+                ],
+                "combinator": "and"
+              }
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra",
+          "renameFallbackOutput": "Excluded Clearing"
+        }
+      }
+    },
+    {
+      "id": "f5cddeb7-d15d-48a7-ae6a-38643148b016",
+      "name": "Return Match Proposal (HITL)",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        2200,
+        180
+      ],
+      "parameters": {
+        "mode": "manual",
+        "includeOtherFields": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "rt1",
+              "name": "route_mode",
+              "value": "route_reconciliation_hitl",
+              "type": "string"
+            },
+            {
+              "id": "pr1",
+              "name": "proposal",
+              "value": "={{ $('Deterministic Tier 1/2/3 Reconciler').item.json }}",
+              "type": "object"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "377410c2-746a-4a31-90a5-e07e173a54e1",
+      "name": "Return Manual Review Item",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        2200,
+        380
+      ],
+      "parameters": {
+        "mode": "manual",
+        "includeOtherFields": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "rt2",
+              "name": "route_mode",
+              "value": "route_reconciliation_hitl",
+              "type": "string"
+            },
+            {
+              "id": "pr2",
+              "name": "proposal",
+              "value": "={{ $('Deterministic Tier 1/2/3 Reconciler').item.json }}",
+              "type": "object"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "9e6b0830-927f-454d-b8b2-8796d3cfd4d0",
+      "name": "Return Excluded Stripe Clearing",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        2200,
+        560
+      ],
+      "parameters": {
+        "mode": "manual",
+        "includeOtherFields": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "rt3",
+              "name": "route_mode",
+              "value": "excluded_clearing",
+              "type": "string"
+            },
+            {
+              "id": "pr3",
+              "name": "proposal",
+              "value": "={{ $('Deterministic Tier 1/2/3 Reconciler').item.json }}",
+              "type": "object"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "416f0a5d-2124-4c8e-b7c5-2a1072fe3fe2",
+      "name": "Sticky Note cf2fe9b9",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        180,
+        120
+      ],
+      "parameters": {
+        "content": "## 1. Open Invoice Fetch & Input Merge\n- Pulls live QBO/Xero open invoices & merges with normalized bank rows",
+        "color": 5,
+        "width": 880,
+        "height": 500
+      }
+    },
+    {
+      "id": "ec1370ae-39a6-4dc6-8374-9e3108907f6d",
+      "name": "Sticky Note d6653583",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1140,
+        50
+      ],
+      "parameters": {
+        "content": "## 2. Deterministic Integer-Cents Tier 1/2/3 Engine\n- Exact ref, 2\u20133 invoice subset-sum (cap 50/client), $15\u2013$40 wire-fee write-off\n- Excludes STRIPE clearing rows & persists proposals to Postgres",
+        "color": 4,
+        "width": 1260,
+        "height": 650
+      }
+    }
+  ],
+  "connections": {
+    "Receive Unmatched Bank Rows": {
+      "main": [
+        [
+          {
+            "node": "Fetch Open QBO Invoices",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Forward Normalized Bank Rows",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Open QBO Invoices": {
+      "main": [
+        [
+          {
+            "node": "Combine Invoices & Bank Rows",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Combine Invoices & Bank Rows": {
+      "main": [
+        [
+          {
+            "node": "Deterministic Tier 1/2/3 Reconciler",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Forward Normalized Bank Rows": {
+      "main": [
+        [
+          {
+            "node": "Combine Invoices & Bank Rows",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Deterministic Tier 1/2/3 Reconciler": {
+      "main": [
+        [
+          {
+            "node": "Save Reconciliation Proposals",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Reconciliation Proposals": {
+      "main": [
+        [
+          {
+            "node": "Route Match Tier",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route Match Tier": {
+      "main": [
+        [
+          {
+            "node": "Return Match Proposal (HITL)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return Manual Review Item",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return Excluded Stripe Clearing",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "availableInMCP": true,
+    "errorWorkflow": "REPLACE_WITH_S5_SW05_WORKFLOW_ID"
+  },
+  "pinData": {}
+}
