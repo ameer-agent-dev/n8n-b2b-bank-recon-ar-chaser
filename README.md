@@ -34,13 +34,13 @@ Enterprise AR automation platforms ($400–$1,000/month) are overkill for 25 inv
 | — | Enforcing `<24h` `bank_sync_watermark` freshness, `UNIQUE(invoice_id, reminder_stage)` locks, and live pre-send Gmail + QBO double re-verification |
 | — | Applying approved QBO payments and bank-fee write-offs strictly after atomic Slack HITL approval |
 
-## Walkthrough With Stage Screenshots
+## Walkthrough With Workflow Overviews
 
-### 1. Multi-Source Ingestion, Bad-CSV Halt Gate & Stripe Double-Count Guard (`SW01`)
+### 1. Freshness-Gated Aging Scan & Domain-Wide AI Classifier (`SW03`)
 
-![Bank Feed, CSV and Stripe Ingestion with Double-Count Guard](assets/02-stage-intake-guardrail.png)
+![Freshness-Gated Aging Scan and Domain-Wide AI Classifier Overview](assets/02-stage-intake-guardrail.png)
 
-Bank CSVs uploaded to Google Drive pass through a strict column-header check (`Required CSV Columns Present?`)—a malformed export hits `Stop and Error` immediately rather than writing corrupt rows into `bank_transactions`. Valid rows are stripped of formula-injection prefixes (`^[=+\-@]`), IBANs are masked to `****1234`, and any bank row containing `"STRIPE"` is tagged `is_stripe_clearing = true` so it never collides with `po_...` payout items.
+Upstream, `SW01` enforces the Bad-CSV halt gate, masks IBANs to `****1234`, and tags `"STRIPE"` bank rows as clearing so they never double-count `po_...` payouts. Before any reminder is considered, `SW03` checks the `<24h` `bank_sync_watermark`, groups open invoices into aging buckets (`-3d`, `0d`, `+7d`, `+14d`, `+30d`), batches them (`batchSize: 10`), scans 14 days of domain-wide Gmail threads, scrubs signatures and bank details, and classifies each thread (`silent`, `payment_promised`, `dispute_or_question`, `paid_claimed`).
 
 ### 2. Deterministic Integer-Cents Reconciliation Engine (`SW02`)
 
@@ -50,7 +50,7 @@ Bank CSVs uploaded to Google Drive pass through a strict column-header check (`R
 
 ### 3. Freshness-Gated AR Chaser & Live Pre-Send Double Re-Check (`SW04`)
 
-![Freshness-Gated AR Chaser and Double Re-Check](assets/04-stage-hitl-approval.png)
+![HITL AR Chaser and Double-Reverified Send Overview](assets/04-stage-hitl-approval.png)
 
 Even when an invoice is in `pre_due_3d` or `due_today` and `thread_status === 'silent'`, `SW04` blocks auto-send whenever `bank_feed_fresh` is `false` (`bank_sync_watermark > 24h`)—creating a Gmail Draft and alerting finance in Slack instead. When eligible for auto-send, `SW04` acquires the `UNIQUE(invoice_id, reminder_stage)` Postgres lock and re-checks **both** live Gmail domain replies and live QBO unpaid status right before sending.
 
