@@ -1,5 +1,5 @@
 {
-  "name": "S5-SW02: Deterministic Integer-Cents Reconciliation Engine",
+  "name": "Invoice Reconciliation & Wire-Fee Matcher",
   "active": false,
   "nodes": [
     {
@@ -12,9 +12,9 @@
         0
       ],
       "parameters": {
-        "content": "## S5-SW02: Deterministic Integer-Cents Reconciliation Engine\n\n### How it works\n\nBuilt for B2B bank-feed and Stripe payout reconciliation plus freshness-gated, domain-reply-aware overdue AR follow-ups. This workflow coordinates intake, validation, deterministic checks, and guarded downstream execution while keeping all mutations isolated from AI steps.\n\n1. Open Invoice Fetch and Input Merge: Pulls live QBO/Xero open invoices and merges with normalized bank rows.\n2. Deterministic Integer-Cents Tier 1/2/3 Engine: Exact ref, 2-3 invoice subset-sum (cap 50/client), $15-$40 wire-fee write-off. Excludes STRIPE clearing rows and persists proposals to Postgres.\n\n### Setup\n\n1. Apply sql/schema.sql in PostgreSQL to provision bank_transactions, reconciliation_proposals, ar_reminder_log, bank_sync_watermark, alert_cooldowns, workflow_heartbeats.\n2. Import SW01 through SW05 first, then bind real sub-workflow IDs and attach SW05 as the Error Workflow.\n3. Connect PostgreSQL, QuickBooks OAuth2, Stripe API, Google Drive OAuth2, Gmail OAuth2, Slack API, OpenAI API, and SMTP credentials, keeping this workflow inactive during testing.\n4. Pin a 4,975 dollar wire against a 5,000 dollar invoice for the 25 dollar fee write-off proposal, a STRIPE PAYOUT CSV row, and a stale bank watermark over 24 hours.\n\n### Customization\n\n- Adjust the 15 to 40 dollar wire-fee shortfall band, 24-hour bank freshness gate, or aging bucket schedule (-3d, 0d, +7d, +14d, +30d) inside the Code nodes.\n- Update Slack channels, approval recipients, and error alert webhooks in the configuration nodes before activation.",
+        "content": "## Invoice Reconciliation & Wire-Fee Matcher\n\n### How it works\n\nMatches unmatched bank transactions against live open QuickBooks Online invoices using deterministic integer-cents arithmetic with zero LLM involvement. After merging open invoices with newly ingested non-clearing bank rows, `Match Bank Rows to Open Invoices` evaluates three tiers: Tier 1 exact reference and cent match, Tier 2 exact amount and payer, same-client two-to-three invoice subset-sum (capped at 50 open invoices per client), or a 15 to 40 dollar wire-fee shortfall band (`1500` to `4000` cents), and Tier 3 partial, FX, or colliding multi-subset candidates. Every proposal writes to `reconciliation_proposals` before routing to finance review.\n\n### Setup\n\n1. Replace `REPLACE_WITH_QBO_REALM_ID` in `Fetch Open QBO Invoices` and attach QuickBooks OAuth and PostgreSQL credentials.\n2. Confirm `reconciliation_proposals` exists in PostgreSQL.\n3. Copy this workflow ID into `Run Invoice Matching Engine` inside `ar-reconciliation-orchestrator.json`.\n\n### Customization\n\nModify the 1500 to 4000 cent wire-fee tolerance band, adjust the 50-invoice per-client subset-sum cap, or tune payer-name normalization rules inside `Match Bank Rows to Open Invoices`.",
         "width": 592,
-        "height": 976
+        "height": 832
       }
     },
     {
@@ -27,7 +27,7 @@
         0
       ],
       "parameters": {
-        "content": "## 1. Open Invoice Fetch and Input Merge\n\nPulls live QBO/Xero open invoices and merges with normalized bank rows.",
+        "content": "## 1. Open Invoice Fetch and Input Merge\n\nPulls live QuickBooks open invoices and merges with normalized bank rows.",
         "width": 736,
         "height": 832,
         "color": 7
@@ -128,7 +128,7 @@
     },
     {
       "id": "9dcfa32f-fe28-4c44-8048-66bc4a551701",
-      "name": "Deterministic Tier 1 2 3 Reconciler",
+      "name": "Match Bank Rows to Open Invoices",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
@@ -138,9 +138,9 @@
       "parameters": {
         "mode": "runOnceForAllItems",
         "language": "javaScript",
-        "jsCode": "const trig = $('Receive Unmatched Bank Rows').first()?.json || {};\nconst qboRaw = $('Fetch Open QBO Invoices').all().map((i) => i.json || {}).filter((inv) => inv.invoice_id || inv.Id);\nconst txs = Array.isArray(trig.bank_transactions) ? trig.bank_transactions : [];\nconst openInvoices = (qboRaw.length ? qboRaw : (Array.isArray(trig.open_invoices) ? trig.open_invoices : [])).map((inv) => ({\n  invoice_id: String(inv.invoice_id || inv.Id),\n  doc_number: String(inv.doc_number || inv.DocNumber || ''),\n  client_name: String(inv.client_name || inv.CustomerRef?.name || '').toUpperCase().trim(),\n  balance_cents: inv.balance_cents !== undefined ? Math.round(Number(inv.balance_cents)) : Math.round(Number(inv.Balance || inv.TotalAmt || 0) * 100),\n}));\n\nconst proposals = [];\nfor (const tx of txs) {\n  if (tx.is_stripe_clearing) {\n    proposals.push({\n      json: {\n        proposal_id: 'PROP-' + String(tx.tx_hash || '').slice(0, 12),\n        tx_hash: tx.tx_hash || '',\n        match_tier: 'EXCLUDED_CLEARING',\n        matched_invoice_ids: [],\n        wire_fee_shortfall_cents: 0,\n        proposal_summary: 'Excluded Stripe clearing deposit (reconciled via po_... Balance Transactions).',\n      },\n    });\n    continue;\n  }\n  const amt = Math.round(Number(tx.amount_cents || 0));\n  const payer = String(tx.payer_clean || '').toUpperCase();\n  const memo = String(tx.reference_memo || '').toUpperCase();\n\n  const t1 = openInvoices.find((inv) => inv.doc_number && memo.includes(inv.doc_number.toUpperCase()) && inv.balance_cents === amt);\n  if (t1) {\n    proposals.push({\n      json: {\n        proposal_id: 'PROP-' + String(tx.tx_hash || '').slice(0, 12),\n        tx_hash: tx.tx_hash || '',\n        match_tier: 'TIER_1_EXACT_REF',\n        matched_invoice_ids: [t1.invoice_id],\n        wire_fee_shortfall_cents: 0,\n        proposal_summary: 'Exact ref ' + t1.doc_number + ' & exact cents (' + amt + 'c).',\n      },\n    });\n    continue;\n  }\n\n  const clientInvs = openInvoices.filter((inv) => inv.client_name && (payer.includes(inv.client_name) || inv.client_name.includes(payer))).slice(0, 50);\n\n  const t2Exact = clientInvs.filter((inv) => inv.balance_cents === amt);\n  if (t2Exact.length === 1) {\n    proposals.push({\n      json: {\n        proposal_id: 'PROP-' + String(tx.tx_hash || '').slice(0, 12),\n        tx_hash: tx.tx_hash || '',\n        match_tier: 'TIER_2_EXACT_PAYER',\n        matched_invoice_ids: [t2Exact[0].invoice_id],\n        wire_fee_shortfall_cents: 0,\n        proposal_summary: 'Exact payer & cents match on ' + t2Exact[0].doc_number + '.',\n      },\n    });\n    continue;\n  }\n\n  const t2Fee = clientInvs.filter((inv) => {\n    const diff = inv.balance_cents - amt;\n    return diff >= 1500 && diff <= 4000;\n  });\n  if (t2Fee.length === 1) {\n    const shortfall = t2Fee[0].balance_cents - amt;\n    proposals.push({\n      json: {\n        proposal_id: 'PROP-' + String(tx.tx_hash || '').slice(0, 12),\n        tx_hash: tx.tx_hash || '',\n        match_tier: 'TIER_2_WIRE_FEE_SHORTFALL',\n        matched_invoice_ids: [t2Fee[0].invoice_id],\n        wire_fee_shortfall_cents: shortfall,\n        proposal_summary: 'Accept $' + (shortfall / 100).toFixed(2) + ' Bank Fee Write-Off?',\n      },\n    });\n    continue;\n  }\n\n  const subsets = [];\n  for (let i = 0; i < clientInvs.length; i++) {\n    for (let j = i + 1; j < clientInvs.length; j++) {\n      if (clientInvs[i].balance_cents + clientInvs[j].balance_cents === amt) {\n        subsets.push([clientInvs[i].invoice_id, clientInvs[j].invoice_id]);\n      }\n      for (let k = j + 1; k < clientInvs.length; k++) {\n        if (clientInvs[i].balance_cents + clientInvs[j].balance_cents + clientInvs[k].balance_cents === amt) {\n          subsets.push([clientInvs[i].invoice_id, clientInvs[j].invoice_id, clientInvs[k].invoice_id]);\n        }\n      }\n    }\n  }\n  if (subsets.length === 1) {\n    proposals.push({\n      json: {\n        proposal_id: 'PROP-' + String(tx.tx_hash || '').slice(0, 12),\n        tx_hash: tx.tx_hash || '',\n        match_tier: 'TIER_2_SUBSET_SUM',\n        matched_invoice_ids: subsets[0],\n        wire_fee_shortfall_cents: 0,\n        proposal_summary: 'Unique ' + subsets[0].length + '-invoice lump-sum match for ' + payer + '.',\n      },\n    });\n    continue;\n  }\n\n  proposals.push({\n    json: {\n      proposal_id: 'PROP-' + String(tx.tx_hash || '').slice(0, 12),\n      tx_hash: tx.tx_hash || '',\n      match_tier: 'TIER_3_MANUAL_REVIEW',\n      matched_invoice_ids: subsets.length > 1 ? subsets[0] : [],\n      wire_fee_shortfall_cents: 0,\n      proposal_summary: subsets.length > 1 ? 'Multi-subset collision detected\u2014manual finance review required.' : 'Unmatched / partial / FX wire\u2014manual review required.',\n    },\n  });\n}\nreturn proposals;"
+        "jsCode": "const trig = $('Receive Unmatched Bank Rows').first()?.json || {};\nconst qboRaw = $('Fetch Open QBO Invoices').all().map((i) => i.json || {}).filter((inv) => inv.invoice_id || inv.Id);\nconst txs = Array.isArray(trig.bank_transactions) ? trig.bank_transactions : [];\nconst openInvoices = (qboRaw.length ? qboRaw : (Array.isArray(trig.open_invoices) ? trig.open_invoices : [])).map((inv) => ({\n  invoice_id: String(inv.invoice_id || inv.Id),\n  doc_number: String(inv.doc_number || inv.DocNumber || ''),\n  client_name: String(inv.client_name || inv.CustomerRef?.name || '').toUpperCase().trim(),\n  balance_cents: inv.balance_cents !== undefined ? Math.round(Number(inv.balance_cents)) : Math.round(Number(inv.Balance || inv.TotalAmt || 0) * 100),\n}));\n\nconst proposals = [];\nfor (const tx of txs) {\n  if (tx.is_stripe_clearing) {\n    proposals.push({\n      json: {\n        proposal_id: 'PROP-' + String(tx.tx_hash || '').slice(0, 12),\n        tx_hash: tx.tx_hash || '',\n        match_tier: 'EXCLUDED_CLEARING',\n        matched_invoice_ids: [],\n        wire_fee_shortfall_cents: 0,\n        proposal_summary: 'Excluded Stripe clearing deposit (reconciled via po_... Balance Transactions).',\n      },\n    });\n    continue;\n  }\n  const amt = Math.round(Number(tx.amount_cents || 0));\n  const payer = String(tx.payer_clean || '').toUpperCase();\n  const memo = String(tx.reference_memo || '').toUpperCase();\n\n  const t1 = openInvoices.find((inv) => inv.doc_number && memo.includes(inv.doc_number.toUpperCase()) && inv.balance_cents === amt);\n  if (t1) {\n    proposals.push({\n      json: {\n        proposal_id: 'PROP-' + String(tx.tx_hash || '').slice(0, 12),\n        tx_hash: tx.tx_hash || '',\n        match_tier: 'TIER_1_EXACT_REF',\n        matched_invoice_ids: [t1.invoice_id],\n        wire_fee_shortfall_cents: 0,\n        proposal_summary: 'Exact ref ' + t1.doc_number + ' & exact cents (' + amt + 'c).',\n      },\n    });\n    continue;\n  }\n\n  const clientInvs = openInvoices.filter((inv) => inv.client_name && (payer.includes(inv.client_name) || inv.client_name.includes(payer))).slice(0, 50);\n\n  const t2Exact = clientInvs.filter((inv) => inv.balance_cents === amt);\n  if (t2Exact.length === 1) {\n    proposals.push({\n      json: {\n        proposal_id: 'PROP-' + String(tx.tx_hash || '').slice(0, 12),\n        tx_hash: tx.tx_hash || '',\n        match_tier: 'TIER_2_EXACT_PAYER',\n        matched_invoice_ids: [t2Exact[0].invoice_id],\n        wire_fee_shortfall_cents: 0,\n        proposal_summary: 'Exact payer & cents match on ' + t2Exact[0].doc_number + '.',\n      },\n    });\n    continue;\n  }\n\n  const t2Fee = clientInvs.filter((inv) => {\n    const diff = inv.balance_cents - amt;\n    return diff >= 1500 && diff <= 4000;\n  });\n  if (t2Fee.length === 1) {\n    const shortfall = t2Fee[0].balance_cents - amt;\n    proposals.push({\n      json: {\n        proposal_id: 'PROP-' + String(tx.tx_hash || '').slice(0, 12),\n        tx_hash: tx.tx_hash || '',\n        match_tier: 'TIER_2_WIRE_FEE_SHORTFALL',\n        matched_invoice_ids: [t2Fee[0].invoice_id],\n        wire_fee_shortfall_cents: shortfall,\n        proposal_summary: 'Accept $' + (shortfall / 100).toFixed(2) + ' Bank Fee Write-Off?',\n      },\n    });\n    continue;\n  }\n\n  const subsets = [];\n  for (let i = 0; i < clientInvs.length; i++) {\n    for (let j = i + 1; j < clientInvs.length; j++) {\n      if (clientInvs[i].balance_cents + clientInvs[j].balance_cents === amt) {\n        subsets.push([clientInvs[i].invoice_id, clientInvs[j].invoice_id]);\n      }\n      for (let k = j + 1; k < clientInvs.length; k++) {\n        if (clientInvs[i].balance_cents + clientInvs[j].balance_cents + clientInvs[k].balance_cents === amt) {\n          subsets.push([clientInvs[i].invoice_id, clientInvs[j].invoice_id, clientInvs[k].invoice_id]);\n        }\n      }\n    }\n  }\n  if (subsets.length === 1) {\n    proposals.push({\n      json: {\n        proposal_id: 'PROP-' + String(tx.tx_hash || '').slice(0, 12),\n        tx_hash: tx.tx_hash || '',\n        match_tier: 'TIER_2_SUBSET_SUM',\n        matched_invoice_ids: subsets[0],\n        wire_fee_shortfall_cents: 0,\n        proposal_summary: 'Unique ' + subsets[0].length + '-invoice lump-sum match for ' + payer + '.',\n      },\n    });\n    continue;\n  }\n\n  proposals.push({\n    json: {\n      proposal_id: 'PROP-' + String(tx.tx_hash || '').slice(0, 12),\n      tx_hash: tx.tx_hash || '',\n      match_tier: 'TIER_3_MANUAL_REVIEW',\n      matched_invoice_ids: subsets.length > 1 ? subsets[0] : [],\n      wire_fee_shortfall_cents: 0,\n      proposal_summary: subsets.length > 1 ? 'Multi-subset collision detected—manual finance review required.' : 'Unmatched / partial / FX wire—manual review required.',\n    },\n  });\n}\nreturn proposals;"
       },
-      "notes": "Why Code: Integer-cents Tier 1 (exact ref+cents), Tier 2 (exact cents+payer, same-client 2-3 invoice subset-sum capped at 50/client, or 1500-4000c wire-fee shortfall band), and Tier 3 collision/partial escalation. Excludes is_stripe_clearing rows."
+      "notes": "Integer-cents Tier 1 (exact ref+cents), Tier 2 (exact cents+payer, same-client 2-3 invoice subset-sum capped at 50/client, or 1500-4000c wire-fee shortfall band), and Tier 3 collision/partial escalation. Excludes is_stripe_clearing rows."
     },
     {
       "id": "e7f5378d-dff0-4755-ae63-990e8f833d61",
@@ -188,7 +188,7 @@
                 "conditions": [
                   {
                     "id": "t1",
-                    "leftValue": "={{ String($('Deterministic Tier 1 2 3 Reconciler').item.json.match_tier || '').startsWith('TIER_1') || String($('Deterministic Tier 1 2 3 Reconciler').item.json.match_tier || '').startsWith('TIER_2') }}",
+                    "leftValue": "={{ String($('Match Bank Rows to Open Invoices').item.json.match_tier || '').startsWith('TIER_1') || String($('Match Bank Rows to Open Invoices').item.json.match_tier || '').startsWith('TIER_2') }}",
                     "operator": {
                       "type": "boolean",
                       "operation": "true",
@@ -213,7 +213,7 @@
                 "conditions": [
                   {
                     "id": "t3",
-                    "leftValue": "={{ $('Deterministic Tier 1 2 3 Reconciler').item.json.match_tier }}",
+                    "leftValue": "={{ $('Match Bank Rows to Open Invoices').item.json.match_tier }}",
                     "operator": {
                       "type": "string",
                       "operation": "equals"
@@ -255,7 +255,7 @@
             {
               "id": "pr1",
               "name": "proposal",
-              "value": "={{ $('Deterministic Tier 1 2 3 Reconciler').item.json }}",
+              "value": "={{ $('Match Bank Rows to Open Invoices').item.json }}",
               "type": "object"
             }
           ]
@@ -285,7 +285,7 @@
             {
               "id": "pr2",
               "name": "proposal",
-              "value": "={{ $('Deterministic Tier 1 2 3 Reconciler').item.json }}",
+              "value": "={{ $('Match Bank Rows to Open Invoices').item.json }}",
               "type": "object"
             }
           ]
@@ -315,7 +315,7 @@
             {
               "id": "pr3",
               "name": "proposal",
-              "value": "={{ $('Deterministic Tier 1 2 3 Reconciler').item.json }}",
+              "value": "={{ $('Match Bank Rows to Open Invoices').item.json }}",
               "type": "object"
             }
           ]
@@ -355,7 +355,7 @@
       "main": [
         [
           {
-            "node": "Deterministic Tier 1 2 3 Reconciler",
+            "node": "Match Bank Rows to Open Invoices",
             "type": "main",
             "index": 0
           }
@@ -373,7 +373,7 @@
         ]
       ]
     },
-    "Deterministic Tier 1 2 3 Reconciler": {
+    "Match Bank Rows to Open Invoices": {
       "main": [
         [
           {
@@ -423,8 +423,7 @@
   },
   "settings": {
     "executionOrder": "v1",
-    "availableInMCP": true,
-    "errorWorkflow": "REPLACE_WITH_S5_SW05_WORKFLOW_ID"
+    "errorWorkflow": "REPLACE_WITH_ERROR_WATCHDOG_WORKFLOW_ID"
   },
   "meta": {
     "templateCredsSetupCompleted": false

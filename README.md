@@ -1,79 +1,68 @@
-# Bank-to-Invoice Reconciliation & Reply-Aware Overdue AR Chaser (n8n + Postgres)
+# B2B Bank-to-Invoice Reconciliation & Reply-Aware AR Chaser (n8n)
 
-Automates bank-feed/CSV wire matching, Stripe `po_...` payout reconciliation, and reply-aware accounts-receivable follow-ups for a 6-person B2B agency or consulting firm issuing 20–35 invoices/month ($600k–$1.8M/year) across QuickBooks Online, Stripe, Google Drive, Gmail, Slack, and PostgreSQL. Keeps AI limited to classifying 14-day domain-wide client email threads and drafting polite follow-ups while deterministic JavaScript and Postgres own integer-cents subset-sum matching, wire-fee shortfall bands, Stripe clearing double-count prevention, `<24h` bank-feed freshness gates, and live pre-send double checks.
+Automated bank/Stripe reconciliation and context-aware overdue invoice follow-up built for a 6-person B2B agency issuing 20–35 invoices/month ($600k–$1.8M/year). Connects QuickBooks Online, Stripe, Google Drive, Gmail, Slack, OpenAI, and PostgreSQL to save 2.5–4 hours/week while handling lump-sum client wires, $15–$40 bank wire-fee shortfalls, and batched Stripe payouts without ever sending tone-deaf overdue reminders.
 
-## The Problem This Solves
+## Finance Pain Points Solved
 
-A 6-person B2B agency or consulting shop spends 2.5 to 4 hours every week reconciling wires and chasing overdue invoices. Most of that friction comes from edge cases that standard accounting rules miss:
-- **Lump-sum wires and bank-fee shortfalls:** A client wires `$4,975.00` against a `$5,000.00` invoice because an intermediary bank deducted a `$25.00` wire fee, or pays two invoices in a single lump-sum transfer.
-- **Double-counted Stripe payouts:** A bank CSV shows a net `"STRIPE PAYOUT"` deposit while Stripe Balance Transactions already detail the gross invoice payments and Stripe processing fees. Naive reconciliation counts the revenue twice.
-- **Tone-deaf overdue reminders:** An automated AR chaser emails a client *"Invoice #1042 is 7 days overdue"* when the client already emailed the founder yesterday promising payment Friday—or when the bank feed hasn't synced in 36 hours and the wire already landed.
+B2B consulting retainers rarely pay cleanly one-to-one: international clients wire $4,975.00 on a $5,000.00 invoice after intermediary bank fees, enterprise AP departments settle three monthly invoices in one lump-sum ACH, and Stripe payouts hit the bank feed as a single lump deposit that standard rules double-count against individual Stripe invoices. Worse, scheduled AR chasers embarrassed account managers by nudging clients who had already emailed the founder promising payment on Friday—or whose wire had landed that morning before the bank feed synced.
 
-Enterprise AR automation platforms ($400–$1,000/month) are overkill for 25 invoices a month and still fire embarrassing reminders because they only check one billing email address instead of the client's whole email domain. This suite runs directly against QuickBooks, Gmail, Stripe, and Postgres with strict human approval gates.
+## System Overview
 
-## System Architecture
+![AR Reconciliation and Follow-Up Orchestrator](assets/orchestrator-overview.png)
 
-![AR Reconciliation and Chaser Architecture Overview](assets/01-architecture-overview.png)
-
-| Workflow | Role | Trigger / Invocation |
+| Workflow File | Display Name | Responsibility |
 |---|---|---|
-| `MW00` — `MW00-ar-reconciliation-chaser-orchestrator.json` | Runs the `08:30 Mon–Fri` bank sync, `09:00 Mon–Fri` AR sweep, Google Drive CSV folder watch, Stripe `payout.paid` trigger, and raw-body HMAC-verified Slack action webhook (`200 OK`), serialized with `pg_advisory_xact_lock`. | 2 Schedules + Google Drive Trigger + Stripe Trigger + Webhook `POST /slack/ar-actions` |
-| `SW01` — `SW01-bank-feed-csv-stripe-ingestion-double-count-guard.json` | Routes QBO bank feed, Drive CSV (with a `Stop and Error` malformed-CSV halt gate), and Stripe `po_...` Balance Transactions; masks IBAN/routing numbers (`****1234`), tags `"STRIPE"` bank rows as `is_stripe_clearing = true` to prevent double-counting, computes occurrence-sequenced SHA-256 `tx_hash`, and updates `bank_sync_watermark`. | Sub-workflow (`MW00`) |
-| `SW02` — `SW02-deterministic-integer-cents-reconciliation.json` | Fetches live open QBO invoices, excludes Stripe clearing rows, and runs integer-cents Tier 1 (exact ref + cents), Tier 2 (exact cents + payer, same-client 2–3 invoice subset-sum capped at 50 invoices/client, or `$15–$40` wire-fee shortfall), and Tier 3 (collisions/partial/FX) matching before persisting `reconciliation_proposals`. | Sub-workflow (`MW00`) |
-| `SW03` — `SW03-freshness-gated-aging-scan-domain-ai-classifier.json` | Checks `bank_sync_watermark < 24h` and `ar_reminder_log`, computes aging buckets (`-3d`, `0d`, `+7d`, `+14d`, `+30d`), batches invoices (size 10 + `Limit 1`), searches Gmail across the entire **client domain** (`newer_than:14d`), scrubs signatures/IBANs, and classifies `thread_status` (`silent`, `payment_promised`, `dispute_or_question`, `paid_claimed`). | Sub-workflow (`MW00`) |
-| `SW04` — `SW04-hitl-ar-chaser-double-reverified-send-router.json` | Posts Slack HITL cards for Tier 1/2/3 match & bank-fee write-off proposals; auto-sends reminders **only** when `bank_feed_fresh === true`, `stage IN ['pre_due_3d','due_today']`, and `thread_status === 'silent'`—and still runs a live pre-send re-check of **both** Gmail replies and QBO unpaid status. Stale, overdue (`+7d/+14d/+30d`), or non-silent invoices route to Gmail Draft + Slack warning. | Sub-workflow (`MW00`) |
-| `SW05` — `SW05-global-error-handler-business-day-watchdog.json` | Scrubs IBAN/account PII, hashes SHA-256 `alert_key`, enforces a 60-minute cooldown, and runs a `10:00 Mon–Fri` watchdog verifying the `08:30` bank sync heartbeat succeeded. | Error Trigger + Mon–Fri 10:00 Schedule |
+| `workflows/ar-reconciliation-orchestrator.json` | AR Reconciliation & Follow-Up Orchestrator | Runs weekday 8:30 AM bank sync & 9:00 AM AR sweep, watches Drive CSVs, receives Stripe `payout.paid` & Slack callbacks under `pg_advisory_xact_lock(884201)` |
+| `workflows/bank-stripe-feed-ingestion.json` | Bank, CSV & Stripe Feed Ingestion | Enforces Bad-CSV halt gate, fetches Stripe `po_...` balance transactions, masks IBANs (`****1234`), tags `"STRIPE"` rows as clearing, updates `bank_sync_watermark` |
+| `workflows/invoice-matching-engine.json` | Invoice Reconciliation & Wire-Fee Matcher | Runs deterministic Tier 1/2/3 integer-cents matching (exact ref, 2–3 invoice subset-sum capped at 50/client, $15–$40 wire-fee shortfall band) |
+| `workflows/ar-aging-thread-classifier.json` | AR Aging Scan & Client Thread Classifier | Checks `<24h` `bank_sync_watermark`, buckets invoices (`-3d`, `0d`, `+7d`, `+14d`, `+30d`), batches 10 at a time, classifies 14-day domain-wide Gmail threads |
+| `workflows/ar-reminder-and-approval-router.json` | AR Reminder Sender & Finance Approval Router | Double-rechecks live Gmail + QBO before sending early silent reminders; holds stale/overdue/active threads as Gmail Drafts; applies approved QBO payments |
+| `workflows/ar-error-handler-and-watchdog.json` | AR Error Handler & Morning Sync Watchdog | Scrubs bank PII, enforces 60-min error cooldown, and verifies at 10:00 AM Mon–Fri that `ar_bank_sync` completed after 8:30 AM |
 
-## Where AI Stops & Deterministic Code Takes Over
+## Control Matrix: AI Context vs. Accounting Determinism
 
-| LLM Responsibility (`SW03` Domain Thread Classifier Only) | Deterministic Code + PostgreSQL (`SW01`, `SW02`, `SW03`, `SW04`, `MW00`) |
+| OpenAI Scope | JavaScript & PostgreSQL Scope |
 |---|---|
-| Reading scrubbed 14-day domain-wide Gmail threads (billing + founder + AM aliases) to return `thread_status` (`silent`, `payment_promised`, `dispute_or_question`, `paid_claimed`) | Excluding `"STRIPE"` bank CSV rows (`is_stripe_clearing = true`) and reconciling Stripe strictly via `po_...` Balance Transactions + fee lines |
-| Drafting a polite, context-aware reminder copy (falls back to safe Draft-only mode on any error) | Halting malformed bank CSVs (`Stop and Error`), masking IBAN/account numbers (`****1234`), and computing occurrence-sequenced SHA-256 `tx_hash` |
-| — | Running all integer-cents Tier 1/2/3 matching, 2–3 invoice subset-sum (capped at 50 open invoices/client), and `1500–4000` cent (`$15–$40`) wire-fee shortfall detection |
-| — | Enforcing `<24h` `bank_sync_watermark` freshness, `UNIQUE(invoice_id, reminder_stage)` locks, and live pre-send Gmail + QBO double re-verification |
-| — | Applying approved QBO payments and bank-fee write-offs strictly after atomic Slack HITL approval |
+| Reading 14 days of scrubbed Gmail threads across the client's entire domain (`billing@`, founder, AM aliases) to return `thread_status` (`silent`, `payment_promised`, `dispute_or_question`, `paid_claimed`) | Excluding `"STRIPE"` bank rows (`is_stripe_clearing = true`) and reconciling Stripe strictly via `po_...` Balance Transactions + separate fee lines |
+| Drafting polite follow-up emails for review | Occurrence-sequenced SHA-256 CSV row fingerprinting, IBAN masking (`****1234`), and spreadsheet formula escaping (`^[=+\-@]`) |
+| — | Integer-cents Tier 1/2/3 matching, same-client 2–3 invoice subset-sum, and `1500–4000` cent wire-fee shortfall detection |
+| — | Enforcing `<24h` bank-feed freshness, `UNIQUE(invoice_id, reminder_stage)` send locks, and live pre-send Gmail + QBO re-verification |
 
-## Walkthrough With Workflow Overviews
+## Key Workflows in Detail
 
-### 1. Freshness-Gated Aging Scan & Domain-Wide AI Classifier (`SW03`)
+### AR Aging Scan & Client Thread Classifier (`ar-aging-thread-classifier.json`)
 
-![Freshness-Gated Aging Scan and Domain-Wide AI Classifier Overview](assets/02-stage-intake-guardrail.png)
+![AR Aging Scan and Client Thread Classifier](assets/aging-scan-classifier.png)
 
-Upstream, `SW01` enforces the Bad-CSV halt gate, masks IBANs to `****1234`, and tags `"STRIPE"` bank rows as clearing so they never double-count `po_...` payouts. Before any reminder is considered, `SW03` checks the `<24h` `bank_sync_watermark`, groups open invoices into aging buckets (`-3d`, `0d`, `+7d`, `+14d`, `+30d`), batches them (`batchSize: 10`), scans 14 days of domain-wide Gmail threads, scrubs signatures and bank details, and classifies each thread (`silent`, `payment_promised`, `dispute_or_question`, `paid_claimed`).
+Upstream, `bank-stripe-feed-ingestion.json` halts malformed bank CSVs immediately and tags `"STRIPE"` clearing lines so payouts are never double-counted. Before any reminder runs, the aging scanner verifies `bank_sync_watermark` is under 24 hours old, assigns aging buckets, loops 10 invoices per batch, scans 14 days of domain-wide Gmail threads, strips signatures and bank details, and classifies each thread with a safe draft-only fallback on error.
 
-### 2. Deterministic Integer-Cents Reconciliation Engine (`SW02`)
+### Invoice Reconciliation & Wire-Fee Matcher (`invoice-matching-engine.json`)
 
-![Deterministic Integer-Cents Tier 1/2/3 Reconciliation Engine](assets/03-stage-deterministic-engine.png)
+![Invoice Reconciliation and Wire-Fee Matcher](assets/invoice-reconciliation-engine.png)
 
-`SW02` merges live open QBO invoices with unmatched bank rows and evaluates matches in integer cents: exact reference + amount (Tier 1), exact amount + payer, same-client 2–3 invoice subset-sum, or a `$15–$40` wire-fee shortfall (Tier 2). A `$4,975.00` wire against a `$5,000.00` invoice is proposed to finance in Slack as `"Accept $25.00 Bank Fee Write-Off?"` instead of silently marking it partial or unmatched.
+Merges live open QuickBooks Online invoices with unmatched non-clearing bank rows and scores every candidate in integer cents. A `$4,975.00` wire against a `$5,000.00` invoice is surfaced in Slack as `"Accept $25.00 Bank Fee Write-Off?"` instead of sitting unmatched, while multi-subset collisions and partial/FX wires route to Tier 3 finance review.
 
-### 3. Freshness-Gated AR Chaser & Live Pre-Send Double Re-Check (`SW04`)
+### AR Reminder Sender & Finance Approval Router (`ar-reminder-and-approval-router.json`)
 
-![HITL AR Chaser and Double-Reverified Send Overview](assets/04-stage-hitl-approval.png)
+![AR Reminder Sender and Finance Approval Router](assets/reminder-and-approval-router.png)
 
-Even when an invoice is in `pre_due_3d` or `due_today` and `thread_status === 'silent'`, `SW04` blocks auto-send whenever `bank_feed_fresh` is `false` (`bank_sync_watermark > 24h`)—creating a Gmail Draft and alerting finance in Slack instead. When eligible for auto-send, `SW04` acquires the `UNIQUE(invoice_id, reminder_stage)` Postgres lock and re-checks **both** live Gmail domain replies and live QBO unpaid status right before sending.
+Automatic sending is restricted strictly to `pre_due_3d` and `due_today` invoices where `bank_feed_fresh === true` and `thread_status === 'silent'`—and even then, the router acquires the `UNIQUE(invoice_id, reminder_stage)` lock and re-checks both live Gmail replies and live QBO unpaid status immediately before sending. Stale feeds (`>24h`), overdue invoices (`+7d/+14d/+30d`), or active client conversations always save as Gmail Drafts with a Slack heads-up to finance.
 
-## Setup & Safe Testing (Mock Data First)
+## Deployment Steps
 
 1. **Apply the PostgreSQL schema:**
    ```bash
    psql "$DATABASE_URL" -f sql/schema.sql
    ```
    Creates `bank_transactions`, `reconciliation_proposals`, `ar_reminder_log`, `bank_sync_watermark`, `alert_cooldowns`, and `workflow_heartbeats`.
-2. **Import sub-workflows first, then `MW00`:**
-   Import `workflows/SW01-*.json` through `workflows/SW05-*.json`, record their workflow IDs, then import `workflows/MW00-*.json`.
-3. **Wire workflow IDs and Error Workflow:**
-   Replace every `REPLACE_WITH_S5_SW0X_WORKFLOW_ID` placeholder in `MW00`, and attach `S5-SW05` as Error Workflow for `MW00` and `SW01`–`SW04`.
-4. **Bind credentials:**
-   Connect PostgreSQL, QuickBooks OAuth2 (sandbox first), Stripe API (test mode first), Google Drive OAuth2, Gmail OAuth2, Slack API, OpenAI API, and SMTP credentials. Leave `MW00` and `SW01`–`SW04` **inactive**.
-5. **Run safe mock-data dry runs:**
-   - **Wire-fee shortfall:** `$4,975.00` wire vs. `$5,000.00` invoice -> must produce a Tier 2 HITL proposal `"Accept $25.00 Bank Fee Write-Off?"`.
-   - **Stripe clearing row:** Bank CSV row containing `"STRIPE PAYOUT"` -> must be tagged `is_stripe_clearing = true` and excluded from double-counting.
-   - **Stale bank feed (`> 24h`) on `due_today` invoice:** Must block auto-send and route to Gmail Draft + Slack finance warning.
+2. **Import the five sub-workflows, then the orchestrator:**
+   Import `bank-stripe-feed-ingestion.json`, `invoice-matching-engine.json`, `ar-aging-thread-classifier.json`, `ar-reminder-and-approval-router.json`, and `ar-error-handler-and-watchdog.json`. Bind their generated IDs inside `workflows/ar-reconciliation-orchestrator.json` and attach `ar-error-handler-and-watchdog.json` as Error Workflow on the other five workflows.
+3. **Update placeholders & credentials:**
+   Replace `REPLACE_WITH_QBO_REALM_ID`, `REPLACE_WITH_PAYOUT_ID`, `REPLACE_WITH_BANK_CSV_ID`, and finance alert emails, then bind QuickBooks, Stripe, Google Drive, Gmail, Slack, OpenAI, SMTP, and PostgreSQL credentials.
+4. **Verify before activating:**
+   Pin sample payloads (a `$4,975.00` wire against `$5,000.00`, a `"STRIPE PAYOUT"` bank CSV row, and a stale `>24h` bank watermark on a `due_today` invoice) while keeping production triggers inactive.
 
-## Notes
+## Technical Notes
 
-- Built for n8n (`executionOrder: "v1"`) and PostgreSQL 14+.
-- All exported workflow JSONs are sanitized with placeholder credentials and workflow IDs; no secrets, IBANs, or client records are included.
-- MIT License.
+- Concurrent bank syncs and Drive CSV uploads are serialized via PostgreSQL `pg_advisory_xact_lock(884201)`.
+- Exported workflow JSONs ship with credentials, instance IDs, and webhook IDs stripped.

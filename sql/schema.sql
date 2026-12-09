@@ -1,4 +1,4 @@
--- Suite 5: Bank-to-Invoice Reconciliation & Reply-Aware Overdue AR Chaser
+-- Bank-to-Invoice Reconciliation & Reply-Aware Overdue AR Chaser
 -- PostgreSQL DDL Schema (integer-cents ledger, Stripe clearing guard, freshness watermark, unique AR lock)
 
 CREATE TABLE IF NOT EXISTS bank_transactions (

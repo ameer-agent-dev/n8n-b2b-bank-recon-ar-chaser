@@ -1,5 +1,5 @@
 {
-  "name": "S5-SW04: HITL AR Chaser, Double-Reverified Send & Approval Router",
+  "name": "AR Reminder Sender & Finance Approval Router",
   "active": false,
   "nodes": [
     {
@@ -12,9 +12,9 @@
         0
       ],
       "parameters": {
-        "content": "## S5-SW04: HITL AR Chaser, Double-Reverified Send and Approval Router\n\n### How it works\n\nBuilt for B2B bank-feed and Stripe payout reconciliation plus freshness-gated, domain-reply-aware overdue AR follow-ups. This workflow coordinates intake, validation, deterministic checks, and guarded downstream execution while keeping all mutations isolated from AI steps.\n\n1. Freshness-Gated AR Chaser and Double Re-Check: Auto-sends ONLY if bank_feed_fresh (<24h), stage in [pre_due_3d, due_today], and silent. Re-checks Gmail + QBO live before send; stale/overdue routes to Draft + Slack warning.\n2. Atomic Slack Approval to QBO Payment / Write-Off: Locks proposal atomically, applies QBO payment and updates Slack card.\n\n### Setup\n\n1. Apply sql/schema.sql in PostgreSQL to provision bank_transactions, reconciliation_proposals, ar_reminder_log, bank_sync_watermark, alert_cooldowns, workflow_heartbeats.\n2. Import SW01 through SW05 first, then bind real sub-workflow IDs and attach SW05 as the Error Workflow.\n3. Connect PostgreSQL, QuickBooks OAuth2, Stripe API, Google Drive OAuth2, Gmail OAuth2, Slack API, OpenAI API, and SMTP credentials, keeping this workflow inactive during testing.\n4. Pin a 4,975 dollar wire against a 5,000 dollar invoice for the 25 dollar fee write-off proposal, a STRIPE PAYOUT CSV row, and a stale bank watermark over 24 hours.\n\n### Customization\n\n- Adjust the 15 to 40 dollar wire-fee shortfall band, 24-hour bank freshness gate, or aging bucket schedule (-3d, 0d, +7d, +14d, +30d) inside the Code nodes.\n- Update Slack channels, approval recipients, and error alert webhooks in the configuration nodes before activation.",
+        "content": "## AR Reminder Sender & Finance Approval Router\n\n### How it works\n\nEnforces strict pre-send verification for overdue reminders and atomic finance approval for QuickBooks payment applications. Only invoices where `bank_feed_fresh` is true, stage is `pre_due_3d` or `due_today`, and `thread_status` is `silent` qualify for automatic sending—and even then, the workflow acquires a `UNIQUE(invoice_id, reminder_stage)` lock in PostgreSQL and performs live pre-send re-checks against both Gmail and QuickBooks before sending. Stale-feed, overdue, or active-thread invoices create Gmail Drafts and notify finance. Approved Slack reconciliation cards lock atomically in PostgreSQL before applying payments or wire-fee write-offs in QuickBooks.\n\n### Setup\n\n1. Replace `REPLACE_WITH_QBO_REALM_ID` across the QuickBooks nodes and attach PostgreSQL, QuickBooks, Gmail, and Slack credentials.\n2. Copy this workflow ID into `Send Match Proposal to Slack`, `Route AR Reminder or Draft`, and `Apply Approved QBO Payment` in `ar-reconciliation-orchestrator.json`.\n\n### Customization\n\nChange which aging stages permit automatic sending in `Eligible for Auto-Send`, edit Slack card formatting in `POST Recon Proposal to Slack`, or adjust finance alert copy in `Notify Finance of Held Draft`.",
         "width": 592,
-        "height": 992
+        "height": 832
       }
     },
     {
@@ -247,7 +247,7 @@
     },
     {
       "id": "47822a1e-175d-4e5f-ad49-b52b67c11dc3",
-      "name": "Fresh Under 24h Early Stage and Silent",
+      "name": "Eligible for Auto-Send",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.4,
       "position": [
@@ -383,7 +383,7 @@
     },
     {
       "id": "501896b2-383a-4261-8514-1653cfeb8c2b",
-      "name": "Create AR Draft Stale Overdue",
+      "name": "Create Gmail Draft for Finance Review",
       "type": "n8n-nodes-base.gmail",
       "typeVersion": 2.2,
       "position": [
@@ -427,7 +427,7 @@
     },
     {
       "id": "7805a02d-9e3a-4c60-89cd-63842a993a07",
-      "name": "Alert Finance Draft Held Stale HITL",
+      "name": "Notify Finance of Held Draft",
       "type": "n8n-nodes-base.slack",
       "typeVersion": 2.7,
       "position": [
@@ -546,7 +546,7 @@
         ],
         [
           {
-            "node": "Fresh Under 24h Early Stage and Silent",
+            "node": "Eligible for Auto-Send",
             "type": "main",
             "index": 0
           }
@@ -567,7 +567,7 @@
         ]
       ]
     },
-    "Fresh Under 24h Early Stage and Silent": {
+    "Eligible for Auto-Send": {
       "main": [
         [
           {
@@ -578,7 +578,7 @@
         ],
         [
           {
-            "node": "Create AR Draft Stale Overdue",
+            "node": "Create Gmail Draft for Finance Review",
             "type": "main",
             "index": 0
           }
@@ -618,7 +618,7 @@
         ]
       ]
     },
-    "Create AR Draft Stale Overdue": {
+    "Create Gmail Draft for Finance Review": {
       "main": [
         [
           {
@@ -633,7 +633,7 @@
       "main": [
         [
           {
-            "node": "Alert Finance Draft Held Stale HITL",
+            "node": "Notify Finance of Held Draft",
             "type": "main",
             "index": 0
           }
@@ -665,8 +665,7 @@
   },
   "settings": {
     "executionOrder": "v1",
-    "availableInMCP": true,
-    "errorWorkflow": "REPLACE_WITH_S5_SW05_WORKFLOW_ID"
+    "errorWorkflow": "REPLACE_WITH_ERROR_WATCHDOG_WORKFLOW_ID"
   },
   "meta": {
     "templateCredsSetupCompleted": false
